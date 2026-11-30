@@ -1,0 +1,168 @@
+---
+title: "Data collection"
+format: html
+editor: visual
+---
+
+## 1. Data Collection
+
+```{r}
+library(cbioportalR)
+library(dplyr)
+
+set_cbioportal_db("public")
+
+study_id <- "msk_impact_2017"
+
+samples <- available_samples(study_id = study_id)
+
+mutations <- get_mutations_by_sample(
+  sample_id = samples$sampleId,
+  study_id = study_id,
+  genes = "TP53"
+)
+
+clinical_data <- get_clinical_by_study(
+  study_id = study_id,
+  clinical_attribute = "CANCER_TYPE"
+)
+
+# Collapse all TP53 mutation types into a binary indicator:
+# 1 if a sample has at least one TP53 mutation, and 0 otherwise.
+raw_data <- clinical_data %>%
+  mutate(TP53_mutated = as.integer(
+    sampleId %in% mutations$sampleId
+  ))
+
+retrieved_at <- format(Sys.time(), tz = "UTC", usetz = TRUE)
+
+study_id
+retrieved_at
+packageVersion("cbioportalR")
+```
+
+```{r}
+sum(raw_data$TP53_mutated)
+nrow(mutations)
+```
+
+
+
+## 2. Data Cleaning
+
+```{r}
+cancer_counts <- sort(table(raw_data$value), decreasing = TRUE)
+selected_types <- names(head(cancer_counts, 7))
+selected_types
+
+
+selected_data <- raw_data %>%
+  filter(value %in% selected_types)
+
+
+dim(selected_data)
+head(selected_data)
+
+n_distinct(selected_data$sampleId)
+n_distinct(selected_data$patientId)
+```
+
+```{r}
+patient_counts <- selected_data %>%
+  count(patientId, sort = TRUE)
+
+table(patient_counts$n)
+```
+
+```{r}
+patient_types_counts <- selected_data %>%
+  group_by(patientId) %>%
+  summarise(n_cancer_types = n_distinct(value))
+
+table(patient_types_counts$n_cancer_types)
+```
+
+```{r}
+patient_mutation_counts <- selected_data %>%
+  group_by(patientId) %>%
+  summarise(
+    n_samples = n_distinct(sampleId),
+    n_cancer_types = n_distinct(value),
+    n_mutation_status = n_distinct(TP53_mutated)
+  ) %>%
+  filter(n_samples > 1, n_cancer_types == 1)
+
+head(patient_mutation_counts)
+table(patient_mutation_counts$n_mutation_status)
+```
+
+```{r}
+excluded_patients <- patient_types_counts %>%
+  filter(n_cancer_types > 1) %>%
+  pull(patientId)
+
+cleaned_data <- selected_data %>%
+  filter(!patientId %in% excluded_patients) %>%
+  group_by(patientId, value) %>%
+  summarise(
+    TP53_mutated = max(TP53_mutated),
+    .groups = "drop"
+  ) %>%
+  rename(cancer_type = value)
+
+cleaned_data
+```
+
+## 3. Exploratory Data Analysis
+
+```{r}
+mutation_table <- table(
+  cleaned_data$cancer_type,
+  cleaned_data$TP53_mutated
+)
+
+mutation_table
+```
+
+```{r}
+library(ggplot2)
+library(ggmosaic2)
+
+ggplot(cleaned_data) +
+  geom_mosaic(
+    aes(
+      x = product(cancer_type),
+      fill = factor(TP53_mutated, levels = c(1, 0))
+    )
+  ) +
+  scale_fill_manual(
+    values = c("0" = "grey80", "1" = "steelblue")
+  ) +
+  labs(
+    title = "TP53 Mutation Status across Cancer Types",
+    x = "Cancer Type",
+    y = "Proportion",
+    fill = "TP53 Mutation Status"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 40, hjust = 1)
+  )
+```
+
+```{r}
+ggplot(cleaned_data,
+       aes(x = cancer_type, y = TP53_mutated)) +
+  stat_summary(
+    fun.data = mean_se,
+    fun.args = list(mult = 1.96),
+    geom = "pointrange"
+  ) +
+  coord_flip() +
+  labs(
+    title = "TP53 Mutation Prevalence across Cancer Types",
+    x = "Cancer Type",
+    y = "Mutation Prevalence"
+  ) +
+  theme_minimal()
+```
