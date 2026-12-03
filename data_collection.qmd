@@ -6,22 +6,29 @@ editor: visual
 
 ## 1. Data Collection
 
+The data were obtained from the MSK-IMPACT Clinical Sequencing Cohort (MSK, Nature Medicine, 2017) through cBioPortal using the cbioportalR package.
+
+We collected sample IDs, patient IDs, cancer types, and TP53 mutation records. Since our project focuses on mutation prevalence rather than specific mutation types, TP53 mutation status was encoded as a binary variable at the sample level.
+
 ```{r}
 library(cbioportalR)
 library(dplyr)
 
+# Connect to the public cBioPortal database
 set_cbioportal_db("public")
 
 study_id <- "msk_impact_2017"
 
 samples <- available_samples(study_id = study_id)
 
+# Retrieve TP53 mutation records
 mutations <- get_mutations_by_sample(
   sample_id = samples$sampleId,
   study_id = study_id,
   genes = "TP53"
 )
 
+# Retrieve cancer type information
 clinical_data <- get_clinical_by_study(
   study_id = study_id,
   clinical_attribute = "CANCER_TYPE"
@@ -46,16 +53,19 @@ sum(raw_data$TP53_mutated)
 nrow(mutations)
 ```
 
-
-
 ## 2. Data Cleaning
 
+### **2.1 Selection of Cancer Types**
+To ensure sufficient sample sizes for analysis, we selected the seven cancer types with the largest numbers of sample records.
+
 ```{r}
+# Rank cancer types by the number of sample records
 cancer_counts <- sort(table(raw_data$value), decreasing = TRUE)
+
 selected_types <- names(head(cancer_counts, 7))
 selected_types
 
-
+# Retain samples from the selected cancer types
 selected_data <- raw_data %>%
   filter(value %in% selected_types)
 
@@ -67,12 +77,19 @@ n_distinct(selected_data$sampleId)
 n_distinct(selected_data$patientId)
 ```
 
+### **2.2 Patients with Multiple Samples**
+Some patients contributed more than one sample to the dataset. Since our analysis focuses on patient-level mutation prevalence, treating these samples as independent observations could give greater weight to patients with multiple samples. We therefore examined the number of sample records associated with each patient.
+
 ```{r}
 patient_counts <- selected_data %>%
   count(patientId, sort = TRUE)
 
 table(patient_counts$n)
 ```
+
+### **2.3 Patients with Multiple Cancer Types**
+
+We examined whether each patient was associated with more than one cancer type within the selected dataset. Patients associated with multiple cancer types were subsequently excluded to ensure that each patient belonged to only one cancer group in our analysis.
 
 ```{r}
 patient_types_counts <- selected_data %>%
@@ -81,6 +98,10 @@ patient_types_counts <- selected_data %>%
 
 table(patient_types_counts$n_cancer_types)
 ```
+
+### **2.4 Consistency of Mutation Status**
+
+For patients with multiple samples but only one cancer type, we examined whether TP53 mutation status was consistent across their samples
 
 ```{r}
 patient_mutation_counts <- selected_data %>%
@@ -96,11 +117,18 @@ head(patient_mutation_counts)
 table(patient_mutation_counts$n_mutation_status)
 ```
 
+### **2.5 Construction of the Patient-Level Dataset**
+
+Patients associated with multiple cancer types in the selected dataset were excluded. For patients with multiple samples belonging to the same cancer type, TP53 mutation status was defined as 1 if at least one sample had a reported TP53 mutation, and 0 otherwise.
+
+The resulting dataset contains one observation per patient, including **patient ID**, **cancer type**, and **TP53 mutation status**.
+
 ```{r}
 excluded_patients <- patient_types_counts %>%
   filter(n_cancer_types > 1) %>%
   pull(patientId)
 
+# Exclude these patients and aggregate to the patient level
 cleaned_data <- selected_data %>%
   filter(!patientId %in% excluded_patients) %>%
   group_by(patientId, value) %>%
@@ -113,7 +141,20 @@ cleaned_data <- selected_data %>%
 cleaned_data
 ```
 
+### **2.6 Data Export**
+
+```{r}
+write.csv(
+  cleaned_data,
+  file = "data/cleaned_data.csv",
+  row.names = FALSE
+)
+```
+
+
 ## 3. Exploratory Data Analysis
+
+We conducted exploratory data analysis to examine the distribution of TP53 mutation status across the seven selected cancer types. We also compared the observed mutation prevalence and its uncertainty across cancer types before fitting the Bayesian models.
 
 ```{r}
 mutation_table <- table(
