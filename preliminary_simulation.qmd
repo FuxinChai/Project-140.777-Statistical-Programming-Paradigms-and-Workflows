@@ -1,0 +1,415 @@
+---
+title: "Preliminary Simulation"
+format: html
+editor: visual
+---
+
+```{r}
+library(tidyverse)
+
+cancer_summary <- read.csv("data/cancer_summary_all.csv")
+
+eligible_cancers <- cancer_summary %>%
+  filter(n >= 100) %>%
+  arrange(desc(n))
+
+knitr::kable(eligible_cancers, digits = 4)
+```
+
+```{r}
+cancer_combinations <- combn(
+  seq_len(nrow(eligible_cancers)),
+  3,
+  simplify = FALSE
+)
+
+combination_summary <- map_dfr(cancer_combinations, function(i) {
+
+  selected <- eligible_cancers[i, ]
+
+  tibble(
+    cancer_1 = selected$cancer_type[1],
+    cancer_2 = selected$cancer_type[2],
+    cancer_3 = selected$cancer_type[3],
+    sd = sd(selected$prevalence),
+    range = max(selected$prevalence) - min(selected$prevalence)
+  )
+}) %>%
+  arrange(sd)
+
+combination_summary
+```
+
+```{r}
+ggplot(combination_summary, aes(x = sd)) +
+  geom_histogram(
+    bins = 30,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  labs(
+    title = "Distribution of Between-Group Heterogeneity",
+    x = "Standard Deviation of Mutation Prevalence",
+    y = "Number of Cancer Combinations"
+  ) +
+  theme_minimal()
+```
+
+## for one sample
+
+```{r}
+set.seed(123)
+
+selected_combination <- combination_summary %>%
+  slice_sample(n = 1)
+
+selected_combination
+```
+
+```{r}
+selected_types <- c(
+  selected_combination$cancer_1,
+  selected_combination$cancer_2,
+  selected_combination$cancer_3
+)
+
+selected_types
+
+selected_cancers <- eligible_cancers %>%
+  filter(cancer_type %in% selected_types)
+
+selected_cancers
+```
+
+```{r}
+reference_data <- selected_cancers %>%
+  select(cancer_type, prevalence) %>%
+  rename(p_ref = prevalence)
+
+reference_data
+```
+
+```{r}
+subsample_size <- 30
+
+subsampled_counts <- selected_cancers %>%
+  transmute(
+    cancer_type,
+    y = rhyper(
+      nn = nrow(selected_cancers),
+      m = y,
+      n = n - y,
+      k = subsample_size
+    ),
+    n = subsample_size
+  ) %>%
+  select(cancer_type, n, y)
+
+subsampled_counts
+```
+
+```{r}
+subsampled_counts %>%
+  mutate(p_subsample = y / n) %>%
+  left_join(reference_data, by = "cancer_type")
+```
+
+```{r}
+source("R/bayesian_models.R")
+
+model_results <- fit_all_models(
+  subsampled_counts,
+  shape = 2,
+  rate = 0.1,
+  grid_n = 160,
+  interval = FALSE
+)
+
+model_results
+```
+
+```{r}
+performance <- model_results %>%
+  left_join(reference_data, by = "cancer_type") %>%
+  group_by(model) %>%
+  summarise(
+    MSE = mean((posterior_mean - p_ref)^2),
+    .groups = "drop"
+  )
+
+performance
+```
+
+## function
+
+```{r}
+run_single_simulation <- function(selected_cancers,
+                                  subsample_size = 30) {
+
+  reference_data <- selected_cancers %>%
+    select(cancer_type, prevalence) %>%
+    rename(p_ref = prevalence)
+
+  subsampled_counts <- selected_cancers %>%
+    transmute(
+      cancer_type,
+      y = rhyper(
+        nn = nrow(selected_cancers),
+        m = y,
+        n = n - y,
+        k = subsample_size
+      ),
+      n = subsample_size
+    ) %>%
+    select(cancer_type, n, y)
+
+  model_results <- fit_all_models(
+    subsampled_counts,
+    shape = 2,
+    rate = 0.1,
+    grid_n = 160,
+    interval = FALSE
+  )
+
+  performance <- model_results %>%
+    left_join(reference_data, by = "cancer_type") %>%
+    group_by(model) %>%
+    summarise(
+      MSE = mean((posterior_mean - p_ref)^2),
+      .groups = "drop"
+    )
+
+  return(performance)
+}
+```
+
+```{r}
+set.seed(123)
+
+repeated_results <- map_dfr(
+  1:100,
+  function(i) {
+    run_single_simulation(selected_cancers, 30) %>%
+      mutate(repetition = i)
+  }
+)
+```
+
+```{r}
+average_performance <- repeated_results %>%
+  group_by(model) %>%
+  summarise(
+    mean_MSE = mean(MSE),
+    sd_MSE = sd(MSE),
+    .groups = "drop"
+  ) %>%
+  arrange(mean_MSE)
+
+average_performance
+```
+
+```{r}
+ggplot(repeated_results, aes(x = model, y = MSE, fill = model)) +
+  geom_boxplot() +
+  labs(
+    title = "Model Performance across 100 Subsamples",
+    x = NULL,
+    y = "Mean Squared Error"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+```{r}
+average_performance %>%
+  select(model, mean_MSE) %>%
+  pivot_wider(
+    names_from = model,
+    values_from = mean_MSE
+  ) %>%
+  mutate(
+    improvement = 
+      (`No pooling` - `Partial pooling`) / `No pooling` * 100
+  )
+```
+
+## function (parallel)
+
+```{r}
+library(future)
+library(future.apply)
+```
+
+```{r}
+run_combination <- function(selected_cancers,
+                            subsample_size = 30,
+                            n_repetitions = 100) {
+
+  repeated_results <- future_lapply(
+    seq_len(n_repetitions),
+    function(i) {
+      run_single_simulation(
+        selected_cancers,
+        subsample_size
+      ) %>%
+        mutate(repetition = i)
+    },
+    future.seed = TRUE
+  ) %>%
+    bind_rows()
+
+  return(repeated_results)
+}
+```
+
+```{r}
+set.seed(123)
+
+plan(multisession, workers = 4)
+
+repeated_results <- run_combination(
+  selected_cancers,
+  subsample_size = 30,
+  n_repetitions = 100
+)
+
+plan(sequential)
+```
+
+```{r}
+average_performance <- repeated_results %>%
+  group_by(model) %>%
+  summarise(
+    mean_MSE = mean(MSE),
+    sd_MSE = sd(MSE),
+    .groups = "drop"
+  ) %>%
+  arrange(mean_MSE)
+
+average_performance
+```
+
+## function (parallel + mean)
+
+```{r}
+run_combination <- function(combination,
+                            subsample_size = 30,
+                            n_repetitions = 100) {
+
+  selected_types <- c(
+    combination$cancer_1,
+    combination$cancer_2,
+    combination$cancer_3
+  )
+
+  selected_cancers <- eligible_cancers %>%
+    filter(cancer_type %in% selected_types)
+
+  repeated_results <- map_dfr(
+    seq_len(n_repetitions),
+    function(i) {
+      run_single_simulation(
+        selected_cancers,
+        subsample_size
+      )
+    }
+  )
+
+  repeated_results %>%
+    group_by(model) %>%
+    summarise(
+      mean_MSE = mean(MSE),
+      sd_MSE = sd(MSE),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      sd = combination$sd,
+      cancer_1 = combination$cancer_1,
+      cancer_2 = combination$cancer_2,
+      cancer_3 = combination$cancer_3
+    )
+}
+```
+
+```{r}
+run_combination(combination_summary[1, ])
+```
+
+```{r}
+preliminary_combinations <- combination_summary %>%
+  arrange(sd) %>%
+  slice(
+    round(seq(1, n(), length.out = 100))
+  )
+```
+
+```{r}
+parallel_time <- system.time({
+
+  plan(multisession, workers = 4)
+
+  simulation_results <- future_lapply(
+    seq_len(nrow(preliminary_combinations)),
+    function(i) {
+      run_combination(
+        preliminary_combinations[i, ],
+        subsample_size = 30,
+        n_repetitions = 100
+      )
+    },
+    future.seed = 123
+  ) %>%
+    bind_rows()
+
+  plan(sequential)
+
+})
+
+parallel_time
+```
+
+```{r}
+write.csv(
+  simulation_results,
+  file = "data/preliminary_simulation_results.csv",
+  row.names = FALSE
+)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+
+ggplot(
+  simulation_results,
+  aes(x = sd, y = mean_MSE, color = model)
+) +
+  geom_point(alpha = 0.35, size = 1.6) +
+  geom_smooth(
+    method = "loess",
+    formula = y ~ x,
+    se = FALSE,
+    linewidth = 1
+  ) +
+  scale_color_manual(values = c(
+    "Complete pooling" = "#F8766D",
+    "No pooling" = "#00BA38",
+    "Partial pooling" = "#619CFF"
+  )) +
+  labs(
+    title = "Model Performance across Heterogeneity",
+    subtitle = "100 subsamples per cancer combination",
+    x = "Between-Group Heterogeneity (SD)",
+    y = "Mean Squared Error",
+    color = "Model"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 18, face = "bold"),
+    plot.subtitle = element_text(size = 13),
+    axis.title = element_text(size = 14),
+    axis.text = element_text(size = 12),
+    legend.title = element_text(size = 13),
+    legend.text = element_text(size = 12)
+  )
+```
