@@ -1,138 +1,111 @@
 ---
-title: "Bayesian Modeling of TP53 Mutation Prevalence"
-subtitle: "No pooling, complete pooling, and hierarchical partial pooling"
-format: pdf
+title: "Bayesian Pooling Explorer"
+subtitle: "Part 2 — Model Introduction | Part 3 — Real Data Analysis"
+format:
+  html:
+    toc: true
+    code-fold: true
+    theme: cosmo
+server: shiny
 execute:
-  echo: true
-  warning: true
+  echo: false
+  warning: false
   message: false
-params:
-  data_path: "data/tp53_counts.csv"
-  group_col: "cancer_type"
-  outcome_col: "TP53_mutated"
-  id_col: "patientId"
-  gamma_shape: 2
-  gamma_rate: 0.1
-  grid_n: 160
-  refined_grid_n: 320
-  draws: 4000
-  export_results: true
 ---
 
-## 1. Purpose
-
-We compare no pooling, complete pooling, and partial pooling to explain how information sharing affects cancer-specific mutation prevalence estimates. We use the fixed set of cancer types selected by the data collection team.
-
-The focus here is Bayesian model implementation, posterior inference, interpretation, and diagnostics.
-
-## 2. Data and reproducibility
-
-We consume the output of `data_collection.qmd` rather than downloading the cBioPortal data again. 
-
-The supplied upstream QMD creates `cleaned_data` in memory but does not export it. Add the following chunk at the end of its data-cleaning section, then run it once. 
-
 ```{r}
-#| eval: false
-dir.create("data", showWarnings = FALSE)
-cleaned_data |>
-  dplyr::group_by(cancer_type) |>
-  dplyr::summarise(n = dplyr::n(), y = sum(TP53_mutated),
-                   .groups = "drop") |>
-  readr::write_csv("data/tp53_counts.csv")
-```
-
-
-```{r}
-#| label: setup
+#| context: setup
+#| include: false
+library(shiny)
 library(ggplot2)
-source("R/bayesian_models.R")
-
-# Run from the repository root (or keep this QMD in the root).
-path <- params$data_path
-if (!file.exists(path)) {
-  stop("Missing cleaned input: ", path,
-       ". Run the one-time upstream export shown above, or update data_path in YAML.")
-}
-cleaned_data <- if (grepl("\\.rds$", path, ignore.case = TRUE)) {
-  readRDS(path)
-} else {
-  headers <- names(read.csv(path, nrows = 0, check.names = FALSE))
-  classes <- if (params$id_col %in% headers) setNames("character", params$id_col) else NA
-  read.csv(path, stringsAsFactors = FALSE, check.names = FALSE, colClasses = classes)
-}
-model_data <- prepare_model_data(cleaned_data,
-                                 group_col = params$group_col,
-                                 outcome_col = params$outcome_col,
-                                 id_col = params$id_col)
-stopifnot(nrow(model_data) >= 2L)
-model_data$observed <- model_data$y / model_data$n
-if (nrow(model_data) != 7L) warning("The input does not contain seven cancer types; confirm the upstream data version.")
-knitr::kable(model_data, digits = 3,
-             caption = "Observed TP53 mutation prevalence by cancer type")
+# Standard repository layout; a same-directory R file also works.
+model_path <- if (file.exists("R/bayesian_models.R")) "R/bayesian_models.R" else "bayesian_models.R"
+source(model_path, local = TRUE)
 ```
 
+```{r}
+#| context: data
+#| include: false
+# Read the aggregated dataset produced by Part 1, not the API again.
+data_path <- "data/cancer_summary_all.csv"
+if (!file.exists(data_path)) stop("Missing ", data_path, ". Obtain the CSV from Fuxin's branch.")
+all_counts <- read.csv(data_path, stringsAsFactors = FALSE)
+demo <- fit_real_demo(all_counts, shape = 2, rate = 0.1,
+                      grid_n = 160L, refined_grid_n = 320L,
+                      draws = 4000L, seed = 777L)
+export_real_demo(demo, output_dir = "data")
+```
 
-## 3. Statistical model
+# 2. Model Introduction
 
-For cancer type $i$, let $n_i$ be the number of eligible patients, $Y_i$ the number with a TP53 mutation, and $p_i$ the underlying prevalence in the corresponding study population. The observed proportion is $\hat p_i=y_i/n_i$.
+The observed TP53 mutation prevalence varies across cancer types. We compare three Bayesian approaches to estimating cancer-specific mutation probabilities, each representing a different assumption about information sharing.
 
-We assume binomial sampling within each group and conditional independence of the group counts given their parameters. 
-
-### 3.1 No pooling
-
-Each cancer type has an independent parameter and a fixed uniform prior:
+Let $Y_i$ be the number of patients with a TP53 mutation among $n_i$ eligible patients with cancer type $i$, and let $p_i$ be the underlying mutation probability in that study population. Assume conditionally independent binomial counts:
 
 $$
-Y_i\mid p_i\sim\operatorname{Binomial}(n_i,p_i),\qquad
+Y_i\mid p_i\sim\operatorname{Binomial}(n_i,p_i),\qquad \hat p_i=y_i/n_i.
+$$
+
+## 2.1 No Pooling
+
+Each cancer type is estimated independently, using a uniform prior:
+
+$$
 p_i\overset{\mathrm{iid}}{\sim}\operatorname{Beta}(1,1).
 $$
 
-By conjugacy,
+By Beta–Binomial conjugacy,
 
 $$
-p_i\mid y_i\sim\operatorname{Beta}(1+y_i,1+n_i-y_i).
+p_i\mid y_i\sim\operatorname{Beta}(1+y_i,1+n_i-y_i),
+\qquad E[p_i\mid y_i]=\frac{1+y_i}{2+n_i}.
 $$
 
-The posterior mean is $(1+y_i)/(2+n_i)$. Other cancer types do not enter this posterior.
+No pooling preserves cancer-specific differences, but estimates from small cohorts may have substantial uncertainty. No other cancer contributes to the posterior for cancer $i$.
 
-### 3.2 Complete pooling
+## 2.2 Complete Pooling
 
-All cancer types share one parameter $p$:
-
-$$
-Y_i\mid p\overset{\mathrm{ind}}{\sim}\operatorname{Binomial}(n_i,p),\qquad p\sim\operatorname{Beta}(1,1).
-$$
-
-The joint likelihood gives the posterior
+Complete pooling assumes a common mutation probability for every cancer type:
 
 $$
-p\mid\mathbf y\sim\operatorname{Beta}\left(1+\sum_i y_i,\;1+\sum_i(n_i-y_i)\right).
+p_1=\cdots=p_K=p,\qquad p\sim\operatorname{Beta}(1,1).
 $$
 
-All cancer types therefore have identical posterior estimates and intervals. This method ignores genuine cancer-type differences.
+Combining all counts gives
 
-### 3.3 Partial pooling
+$$
+p\mid\mathbf y\sim\operatorname{Beta}\left(1+\sum_{i=1}^K y_i,\;1+\sum_{i=1}^K(n_i-y_i)\right).
+$$
 
-The three-level model allows cancer-specific probabilities while connecting them through shared hyperparameters:
+Every cancer receives the same posterior mean and credible interval. The combined sample can provide high precision, but the assumption of an identical probability can be inappropriate for heterogeneous cancers.
+
+## 2.3 Partial Pooling
+
+Partial pooling allows cancer-specific probabilities while connecting them through a shared Beta distribution:
 
 $$
 \begin{aligned}
-Y_i\mid\mathbf p,\mu,\kappa &\overset{\mathrm{ind}}{\sim}\operatorname{Binomial}(n_i,p_i),\\
+Y_i\mid p_i &\sim \operatorname{Binomial}(n_i,p_i),\\
 p_i\mid\mu,\kappa &\overset{\mathrm{iid}}{\sim}\operatorname{Beta}(\mu\kappa,(1-\mu)\kappa),\\
 \mu&\sim\operatorname{Beta}(1,1),\\
-\kappa&\sim\operatorname{Gamma}(a,b).
+\kappa&\sim\operatorname{Gamma}(2,0.1).
 \end{aligned}
 $$
 
-We assume independent hyperpriors and use the Gamma shape-rate convention. The parameters $\mu$ and $\kappa$ are learned from the data, not set equal to constants.The default candidate hyperprior parameters are
-$a$ = `r params$gamma_shape` and
-$b$ = `r params$gamma_rate`.; we examine its implications and sensitivity below.
+The Gamma hyperprior uses the shape–rate parameterization. The two hyperpriors are independent. In this model, $\mu$ and $\kappa$ are unknown and learned jointly from the selected cancer data.
 
-The conditional prior has mean $\mu$ and variance $\mu(1-\mu)/(\kappa+1)$. Thus larger $\kappa$ implies a more concentrated distribution around $\mu$. The iid group-level prior implies exchangeability, which may not hold perfectly for biologically distinct cancers.
+The shared Beta distribution has
 
-### 3.4 Where information is shared
+$$
+E[p_i\mid\mu,\kappa]=\mu,\qquad
+\operatorname{Var}(p_i\mid\mu,\kappa)=\frac{\mu(1-\mu)}{\kappa+1}.
+$$
 
-Write $\mathbf y=(y_1,\ldots,y_K)$ and $\mathbf p=(p_1,\ldots,p_K)$. The chain rule and the stated conditional independence assumptions imply
+Here, $\mu$ determines the center and $\kappa$ controls concentration. At fixed $\mu$, a larger $\kappa$ implies less between-cancer variability in the shared distribution. Exchangeability is a modeling assumption, not a claim that the cancer types are biologically identical.
+
+### How does information borrowing work?
+
+With $\mathbf y=(y_1,\ldots,y_K)$, the joint posterior is proportional to
 
 $$
 \pi(\mathbf p,\mu,\kappa\mid\mathbf y)\propto
@@ -140,276 +113,145 @@ $$
 \left[f(y_i\mid p_i)\pi(p_i\mid\mu,\kappa)\right].
 $$
 
-Integrating out the group-specific probabilities gives a two-dimensional posterior:
+Integrating out each $p_i$ gives the shared hyperparameter posterior:
 
 $$
 \pi(\mu,\kappa\mid\mathbf y)\propto
-\pi(\mu)\pi(\kappa)\prod_{i=1}^{K}m_i(y_i\mid\mu,\kappa),
+\pi(\mu)\pi(\kappa)\prod_{i=1}^{K}
+\binom{n_i}{y_i}
+\frac{B(y_i+\mu\kappa,n_i-y_i+(1-\mu)\kappa)}
+{B(\mu\kappa,(1-\mu)\kappa)},
 $$
 
-where, with $B$ the beta function,
+where $B$ is the beta function. All selected cancers therefore contribute to the estimation of the same hyperparameters.
 
-$$
-\begin{aligned}
-m_i(y_i\mid\mu,\kappa)
-&=\int_0^1 f(y_i\mid p_i)\pi(p_i\mid\mu,\kappa)\,dp_i\\
-&=\binom{n_i}{y_i}\frac{B(y_i+\mu\kappa,n_i-y_i+(1-\mu)\kappa)}
-{B(\mu\kappa,(1-\mu)\kappa)}.
-\end{aligned}
-$$
-
-Every cancer type contributes evidence about the same $\mu$ and $\kappa$. Given those hyperparameters, the conditional posterior is
+Given $\mu$ and $\kappa$, the conditional posterior is
 
 $$
 p_i\mid y_i,\mu,\kappa\sim\operatorname{Beta}(y_i+\mu\kappa,n_i-y_i+(1-\mu)\kappa).
 $$
 
-Its mean illustrates the mechanism of shrinkage:
+Its mean can be written as a weighted average:
 
 $$
 E[p_i\mid y_i,\mu,\kappa]=
-\underbrace{\frac{n_i}{n_i+\kappa}}_{\text{data weight}}\hat p_i+
-\underbrace{\frac{\kappa}{n_i+\kappa}}_{\text{prior weight}}\mu.
+\underbrace{\frac{n_i}{n_i+\kappa}}_{\text{individual data weight}}\hat p_i+
+\underbrace{\frac{\kappa}{n_i+\kappa}}_{\text{shared distribution weight}}\mu.
 $$
 
-The final posterior integrates over the *joint* hyperparameter posterior:
+At fixed hyperparameters, smaller samples receive more weight from the shared distribution. In the actual fitted model, the final posterior averages over the joint uncertainty in both hyperparameters:
 
 $$
-\pi(p_i\mid\mathbf y)=\iint\pi(p_i\mid y_i,\mu,\kappa)
-\pi(\mu,\kappa\mid\mathbf y)\,d\mu\,d\kappa.
+\pi(p_i\mid\mathbf y)=\iint
+\pi(p_i\mid y_i,\mu,\kappa)\pi(\mu,\kappa\mid\mathbf y)\,d\mu\,d\kappa.
 $$
 
-## 4. Fit the models
+No pooling and complete pooling have closed-form Beta posteriors. For partial pooling, we approximate this integral with a two-dimensional grid over $\mu$ and $\log\kappa$. We include the Jacobian, check grid refinement, and compute equal-tailed 95% credible intervals from the posterior mixture. Posterior density displays use reproducible draws from the fitted distributions.
 
-No pooling and complete pooling use closed-form Beta posteriors. Partial pooling uses a two-dimensional grid over $\mu$ and $\log\kappa$, followed by integration of the conditional Beta posteriors. This retains hyperparameter uncertainty without MCMC.
+# 3. Real Data Analysis
+
+## Selected cancer types
+
+We use three cancer types from `data/cancer_summary_all.csv`, the output of Part 1. This deliberately selected subset provides an illustrative comparison; it is not a representative sample of all cancers.
 
 ```{r}
-#| label: fit-models
-#| echo: false
-shape <- params$gamma_shape
-rate <- params$gamma_rate
-
-# Check quadrature accuracy before using a fit in the dashboard.
-fit_checked <- function(data, shape, rate) {
-  stopifnot(params$refined_grid_n > params$grid_n)
-  coarse <- fit_partial_pooling(data, shape = shape, rate = rate,
-                               grid_n = params$grid_n, details = TRUE)
-  fine <- fit_partial_pooling(data, shape = shape, rate = rate,
-                             grid_n = params$refined_grid_n, details = TRUE)
-  cols <- c("posterior_mean", "lower", "upper")
-  change <- max(abs(as.matrix(coarse$summary[cols]) -
-                    as.matrix(fine$summary[cols])))
-  if (change > 1e-4 || attr(fine$grid, "boundary_mass") > 0.01) {
-    stop("Grid check failed: review integration bounds or increase grid resolution.")
-  }
-  fine
-}
-
-np <- fit_no_pooling(model_data)
-cp <- fit_complete_pooling(model_data)
-partial <- fit_checked(model_data, shape, rate)
-
-model_results <- rbind(np, cp, partial$summary)
-# Percentage-point differences, not relative percent changes.
-model_results$change_pp <- 100 * (model_results$posterior_mean -
-  np$posterior_mean[match(model_results$cancer_type, np$cancer_type)])
-
-model_order <- c("No pooling", "Complete pooling", "Partial pooling")
-model_results$model <- factor(model_results$model, levels = model_order)
-model_colors <- c("No pooling" = "#486B95", "Complete pooling" = "#B76A26",
-                  "Partial pooling" = "#167C71")
-
-mu_mean <- sum(partial$grid$weight * partial$grid$mu)
-kappa_mean <- sum(partial$grid$weight * partial$grid$kappa)
-fmt_pct <- function(x) sprintf("%.1f%%", 100 * x)
+selected_table <- transform(demo$data, observed = sprintf("%.2f%%", 100 * y / n))
+names(selected_table) <- c("Cancer type", "Patients", "TP53 mutations", "Observed prevalence")
+knitr::kable(selected_table, align = c("l", "r", "r", "r"))
 ```
 
-The complete-pooling estimate is **`r fmt_pct(cp$posterior_mean[1])`**. Under partial pooling, the posterior means of the shared parameters are $\mu$ = `r sprintf("%.3f", mu_mean)` and $\kappa$ = `r sprintf("%.2f", kappa_mean)`. The latter two describe the shared distribution, not a common mutation probability assigned to every cancer type.
+Colorectal Cancer and Esophagogastric Cancer provide relatively large cohorts with similar observed mutation proportions. Small Bowel Cancer has a substantially smaller cohort and a lower observed proportion. This combination illustrates how partial pooling can preserve large-cohort estimates while borrowing information for a smaller cohort. All three belong to the digestive system, which offers a reasonable motivation for considering a shared distribution but does not establish exchangeability.
 
-## 5. Results for the dashboard
+The three cancers are fitted jointly once under each model. The displays below do not change the fitted cancer set.
 
-### 5.1 Compare pooling strategies
+## 3.1 Model Comparison
+
+### Figure 2. Posterior means and credible intervals
 
 ```{r}
-#| label: fig-pooling
-#| fig-cap: "Posterior means and 95% credible intervals under the three pooling strategies."
-#| echo: false
-#| fig-width: 7
-#| fig-height: 5.2
+#| label: fig-pooling-forest
+#| fig-width: 9
+#| fig-height: 4.0
 #| out-width: "100%"
-plot_results <- model_results
-cancer_order <- model_data$cancer_type[order(model_data$observed)]
-plot_results$cancer_type <- factor(plot_results$cancer_type,
-                                   levels = cancer_order)
-labels_n <- setNames(paste0(model_data$cancer_type, "\n(n = ",
-                            model_data$n, ")"), model_data$cancer_type)
-
-p_compare <- ggplot(plot_results,
-                    aes(posterior_mean, cancer_type, colour = model,
-                        shape = model)) +
-  geom_pointrange(aes(xmin = lower, xmax = upper),
-                  orientation = "y", position = position_dodge(width = 0.68),
-                  linewidth = 0.5, size = 0.45) +
-  scale_y_discrete(labels = labels_n) +
-  scale_x_continuous(labels = scales::label_percent(accuracy = 1),
-                     breaks = seq(0, 1, 0.1)) +
-  coord_cartesian(xlim = c(max(0, min(plot_results$lower) - 0.03),
-                           min(1, max(plot_results$upper) + 0.03))) +
-  scale_colour_manual(values = model_colors, name = NULL) +
-  scale_shape_manual(values = c("No pooling" = 1, "Complete pooling" = 17,
-                                 "Partial pooling" = 16), name = NULL) +
-  guides(colour = guide_legend(nrow = 2, byrow = TRUE),
-         shape = guide_legend(nrow = 2, byrow = TRUE)) +
-  labs(x = "TP53 mutation probability", y = NULL) +
-  theme_minimal(base_size = 11) +
-  theme(legend.position = "top", panel.grid.minor = element_blank(),
-        axis.text.y = element_text(lineheight = 0.95),
-        plot.margin = margin(6, 12, 6, 6))
-p_compare
-```
-
-Complete pooling gives the same estimate to every cancer type. No pooling and partial pooling retain cancer-specific estimates. The latter two are very similar here because each cohort contains hundreds of patients and mutation rates differ substantially across groups.
-
-### 5.2 How much does information borrowing change the estimate?
-
-```{r}
-#| label: fig-shrinkage-pp
-#| fig-cap: "Change in posterior mean from no pooling to partial pooling (percentage points)."
-#| echo: false
-#| fig-width: 7
-#| fig-height: 4.4
-#| out-width: "100%"
-shrinkage <- subset(model_results, model == "Partial pooling")
-shrinkage$cancer_type <- factor(shrinkage$cancer_type, levels = cancer_order)
-span <- max(0.1, 1.45 * max(abs(shrinkage$change_pp)) + 0.02)
-
-p_shrinkage <- ggplot(shrinkage, aes(change_pp, cancer_type)) +
-  geom_vline(xintercept = 0, colour = "grey55", linewidth = 0.5) +
-  geom_col(fill = model_colors[["Partial pooling"]], width = 0.58) +
-  geom_text(aes(label = sprintf("%+.2f pp", change_pp),
-                hjust = ifelse(change_pp >= 0, -0.12, 1.12)),
-            size = 3.2) +
-  coord_cartesian(xlim = c(-span, span), clip = "off") +
-  labs(x = "Partial pooling minus no pooling (percentage points)", y = NULL) +
-  theme_minimal(base_size = 11) +
-  theme(panel.grid.minor = element_blank(),
-        panel.grid.major.y = element_blank(),
-        plot.margin = margin(6, 14, 6, 12))
-p_shrinkage
+plot_pooling_forest(demo$results)
 ```
 
 ```{r}
-#| label: shrinkage-summary
+#| label: results-table
+means <- reshape(demo$results[, c("cancer_type", "model", "posterior_mean")],
+                 idvar = "cancer_type", timevar = "model", direction = "wide")
+means <- means[match(demo$data$cancer_type, means$cancer_type), , drop = FALSE]
+for (j in 2:ncol(means)) means[[j]] <- sprintf("%.2f%%", 100 * means[[j]])
+names(means) <- c("Cancer type", pooling_model_order())
+knitr::kable(means, align = c("l", "r", "r", "r"))
+```
+
+```{r}
 #| include: false
-largest <- shrinkage[which.max(abs(shrinkage$change_pp)), ]
+small <- demo$data$cancer_type[which.min(demo$data$n)]
+s <- demo$results[demo$results$cancer_type == small, , drop = FALSE]
+np <- s[s$model == "No pooling", ]
+pp <- s[s$model == "Partial pooling", ]
+cp <- s[s$model == "Complete pooling", ]
+width_reduction <- 100 * (1 - (pp$upper - pp$lower) / (np$upper - np$lower))
 ```
 
-The largest absolute change is **`r sprintf("%.2f", abs(largest$change_pp))` percentage points** for `r as.character(largest$cancer_type)`. Small changes are an informative result: the individual cohorts already provide substantial information. The simulation module can demonstrate what happens when sample sizes are smaller.
+Complete pooling assigns the same estimate to every cancer. In contrast, partial pooling keeps the two larger cohorts close to their independent estimates. For `r small`, partial pooling moves the posterior mean from `r sprintf('%.2f%%', 100*np$posterior_mean)` to `r sprintf('%.2f%%', 100*pp$posterior_mean)`, a change of `r sprintf('%+.2f', pp$change_pp)` percentage points. Complete pooling gives `r sprintf('%.2f%%', 100*cp$posterior_mean)` instead.
 
-### 5.3 Explore a posterior distribution
+The 95% credible interval for the smallest cohort becomes `r sprintf('%.1f%%', width_reduction)` narrower under partial pooling than under no pooling. This is a model-based precision comparison, not evidence of improved accuracy: the true mutation probabilities are unknown. Part 4 assesses bias, RMSE and coverage using simulated data with known truth.
+
+### Figure 3. Posterior Density Explorer
+
+Select one of the three fitted cancer types to compare the posterior distributions. The selection filters precomputed posterior draws; it does **not** refit any model.
 
 ```{r}
-#| label: fig-posterior-example
-#| fig-cap: "Posterior distributions for one cancer type, estimated from posterior draws. The dashboard can switch among the seven cancer types."
-#| echo: false
-#| fig-width: 7
-#| fig-height: 3.8
-#| out-width: "100%"
-posterior <- draw_posteriors(model_data, partial$grid,
-                             draws = params$draws, seed = 777L)
-posterior$p$model <- factor(posterior$p$model, levels = model_order)
-
-# Display the smallest cohort here; the dashboard can filter the saved draws.
-selected_cancer <- model_data$cancer_type[which.min(model_data$n)]
-selected_draws <- subset(posterior$p, cancer_type == selected_cancer)
-# Draw the dashed no-pooling curve last so it remains visible if curves overlap.
-selected_draws$model <- factor(selected_draws$model, levels = rev(model_order))
-
-p_density <- ggplot(selected_draws, aes(p, colour = model, linetype = model)) +
-  geom_density(linewidth = 0.9, bounds = c(0, 1), trim = FALSE) +
-  scale_colour_manual(values = model_colors, breaks = model_order, name = NULL) +
-  scale_linetype_manual(values = c("No pooling" = "dashed",
-                                   "Complete pooling" = "dotdash",
-                                   "Partial pooling" = "solid"), breaks = model_order, name = NULL) +
-  guides(colour = guide_legend(nrow = 2, byrow = TRUE),
-         linetype = guide_legend(nrow = 2, byrow = TRUE)) +
-  scale_x_continuous(labels = scales::label_percent(accuracy = 1)) +
-  coord_cartesian(xlim = c(max(0, min(selected_draws$p) - 0.015),
-                           min(1, max(selected_draws$p) + 0.015))) +
-  labs(title = selected_cancer, x = "TP53 mutation probability",
-       y = "Posterior density") +
-  theme_minimal(base_size = 11) +
-  theme(legend.position = "top", panel.grid.minor = element_blank(),
-        plot.margin = margin(6, 12, 6, 6))
-p_density
+selectInput("bp_cancer", "Cancer type", choices = demo$data$cancer_type,
+            selected = "Small Bowel Cancer", width = "100%")
+plotOutput("bp_posterior_density", height = "360px")
 ```
 
-Each curve represents uncertainty about the mutation probability. A narrower posterior indicates greater precision under that model, not necessarily greater accuracy. Overlapping no-pooling and partial-pooling curves are expected with these data.
+The curves describe uncertainty about the cancer-specific probability (or the common probability for complete pooling). Narrower distributions indicate higher precision under the model, not necessarily higher accuracy. The small cohort is where the three approaches differ most clearly.
 
-## 6. Dashboard and simulation handoff
+## 3.2 Hyperparameter Explorer
 
-### 6.1 Optional prior comparison for the dashboard
+### Figure 4. Shared Beta Distribution
 
-We also save partial-pooling results under three candidate Gamma hyperpriors. The observed data remain unchanged; only the prior on $\kappa$ changes. This is an optional dashboard control, not a separate simulation experiment. These are illustrative prior choices, not biologically validated priors.
+Explore the conditional distribution $p_i\mid\mu,\kappa\sim\operatorname{Beta}(\mu\kappa,(1-\mu)\kappa)$.
 
 ```{r}
-#| label: prior-options
-#| echo: false
-settings <- data.frame(prior = c("Lower concentration", "Default",
-                                "Higher concentration"),
-                       gamma_shape = shape,
-                       gamma_rate = rate * c(2, 1, 0.4))
-settings$prior_mean_kappa <- settings$gamma_shape / settings$gamma_rate
-
-sensitivity <- do.call(rbind, lapply(seq_len(nrow(settings)), function(i) {
-  fit <- if (settings$prior[i] == "Default") partial else
-    fit_checked(model_data, settings$gamma_shape[i], settings$gamma_rate[i])
-  transform(fit$summary, prior = settings$prior[i],
-            gamma_shape = settings$gamma_shape[i],
-            gamma_rate = settings$gamma_rate[i],
-            prior_mean_kappa = settings$prior_mean_kappa[i])
-}))
-
-prior_range_pp <- max(vapply(split(sensitivity$posterior_mean,
-                                  sensitivity$cancer_type),
-                             function(x) 100 * diff(range(x)), numeric(1)))
+fluidRow(
+  column(6, sliderInput("bp_mu", "Mean (mu)", min = 0.20, max = 0.80,
+                        value = 0.65, step = 0.01)),
+  column(6, sliderInput("bp_kappa", "Concentration (kappa)", min = 5, max = 100,
+                        value = 24, step = 1))
+)
+plotOutput("bp_shared_beta", height = "340px")
+textOutput("bp_beta_stats")
 ```
 
-Across these settings, the largest within-cancer difference in posterior means is `r sprintf("%.2f", prior_range_pp)` percentage points.
+Move $\mu$ to change the location of the shared distribution. At fixed $\mu$, increasing $\kappa$ reduces the variance and gives more weight to the shared distribution in the conditional posterior mean. This is why, other things equal, a more concentrated shared distribution leads to stronger shrinkage. In the full hierarchical fit, however, the amount of borrowing is inferred from the data through the joint hyperparameter posterior.
 
-### 6.2 Export dashboard data
+The slider values are illustrative fixed hyperparameters, initialized near the fitted posterior means ($E[\mu\mid\mathbf y]$ = `r sprintf('%.3f', demo$mu_mean)` and $E[\kappa\mid\mathbf y]$ = `r sprintf('%.2f', demo$kappa_mean)`). Moving either slider does not change the fitted estimates in Figures 2 and 3. This is a conditional **shared distribution**, not the marginal posterior of any particular cancer.
+
+## Handoff to the simulation and dashboard
+
+The reusable functions in `R/bayesian_models.R` accept any aggregated table containing `cancer_type`, `n`, and `y`. The simulation team can call `fit_all_models()` with the same priors and model definitions. The real-data analysis exports `data/bayesian_results.csv` and `data/bayesian_posterior_draws.csv` for the dashboard. No simulation metrics or additional forest plots are produced here.
 
 ```{r}
-#| label: export-dashboard
-#| echo: false
-if (isTRUE(params$export_results)) {
-  dir.create("data", showWarnings = FALSE, recursive = TRUE)
-  write.csv(model_results, "data/bayesian_results.csv", row.names = FALSE)
-  write.csv(posterior$p, "data/bayesian_posterior_draws.csv", row.names = FALSE)
-  write.csv(sensitivity, "data/bayesian_prior_sensitivity.csv", row.names = FALSE)
-}
+#| context: server
+output$bp_posterior_density <- renderPlot({
+  req(input$bp_cancer)
+  plot_posterior_density(demo$posterior_draws, input$bp_cancer)
+})
+output$bp_shared_beta <- renderPlot({
+  req(input$bp_mu, input$bp_kappa)
+  plot_shared_beta(input$bp_mu, input$bp_kappa)
+})
+output$bp_beta_stats <- renderText({
+  req(input$bp_mu, input$bp_kappa)
+  mu <- input$bp_mu
+  kappa <- input$bp_kappa
+  sprintf("Mean = %.2f | Variance = %.4f | SD = %.3f",
+          mu, mu * (1 - mu) / (kappa + 1), sqrt(mu * (1 - mu) / (kappa + 1)))
+})
 ```
-
-| File in `data/` | Dashboard use |
-|---|---|
-| `bayesian_results.csv` | Model estimates, credible intervals, sample sizes, and `change_pp` |
-| `bayesian_posterior_draws.csv` | Posterior density by cancer type and model (default hyperprior only) |
-| `bayesian_prior_sensitivity.csv` | Optional hyperprior selector for partial-pooling means and intervals |
-
-These results use all seven cancer types. Selecting a cancer type in the dashboard filters the displayed results; it does not refit the model. If the user changes the fitted set of cancer types, the models must be refitted.
-
-### 6.3 Reusable functions for simulation
-
-The simulation teammate needs only `R/bayesian_models.R` and the following interface. Each input row contains one group with `cancer_type`, `n`, and `y`; the return value contains the same three model estimates and equal-tailed 95% credible intervals used above.
-
-```{r}
-#| eval: false
-#| echo: true
-source("R/bayesian_models.R")
-
-results <- fit_all_models(simulated_counts,
-                          shape = 2, rate = 0.1,
-                          grid_n = 160, interval = TRUE)
-```
-
-Use `interval = FALSE` only when interval coverage is not required. Check grid accuracy on representative simulation scenarios before a large parallel run. Bias, RMSE, and coverage belong in the separate simulation module, where the true probabilities are known.

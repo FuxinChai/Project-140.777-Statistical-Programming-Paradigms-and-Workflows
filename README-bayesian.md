@@ -1,100 +1,147 @@
-# Bayesian Modeling Module
+# Bayesian Modeling Module — Parts 2 and 3
 
-This module compares no pooling, complete pooling, and hierarchical partial pooling for estimating TP53 mutation prevalence across seven cancer types. It provides reusable statistical functions for the simulation module and precomputed results for the educational dashboard.
+This module compares no pooling, complete pooling, and hierarchical partial pooling for TP53 mutation prevalence. It uses three deliberately selected cancer types from the updated Part 1 patient-level summary, rather than the original seven-cancer dataset.
 
-## 1. Files
+| Cancer type | n | y | Observed prevalence |
+| --- | ---: | ---: | ---: |
+| Colorectal Cancer | 977 | 707 | 72.36% |
+| Esophagogastric Cancer | 315 | 221 | 70.16% |
+| Small Bowel Cancer | 34 | 18 | 52.94% |
 
-| File | Description |
+The two larger cohorts have similar observed proportions, while the small cohort has a lower observed proportion. This illustrates information borrowing among related digestive-system cancers. Selection is illustrative, not representative; exchangeability is a modeling assumption.
+
+## Files and interfaces
+
+| File | Purpose |
 | --- | --- |
-| `bayesian_model.qmd` | Model definitions, posterior inference, visualizations, and data exports. |
-| `R/bayesian_models.R` | Reusable R functions for fitting models and drawing posterior samples. |
-| `data/tp53_counts.csv` | Model input: cancer type, sample size (`n`), and mutation count (`y`). |
-| `data/bayesian_results.csv` | Posterior means, standard deviations, 95% credible intervals, and changes in estimates relative to no pooling. |
-| `data/bayesian_posterior_draws.csv` | Posterior samples for visualizing distributions across cancer types and models (default hyperprior). |
-| `data/bayesian_prior_sensitivity.csv` | Partial-pooling estimates and credible intervals under three alternative Gamma hyperprior settings. |
+| `bayesian_model.qmd` | Part 2 model introduction and Part 3: forest plot, posterior density selector, shared Beta distribution explorer |
+| `R/bayesian_models.R` | Original reusable model functions plus real-data selection, export and plotting helpers |
+| `data/cancer_summary_all.csv` | Input from Fuxin's updated data collection module |
+| `data/bayesian_results.csv` | Nine rows: three cancers by three models |
+| `data/bayesian_posterior_draws.csv` | 4,000 posterior draws per cancer and model |
 
-## 2. Function reference
+The old seven-cancer counts file is not used by the new demonstration. The optional prior-sensitivity CSV is retired from the current design. The hyperparameter sliders illustrate the conditional shared Beta distribution rather than a sensitivity refit.
 
-All functions are defined in `R/bayesian_models.R` and use base R.
+## Function reference
 
-| Function | Purpose |
-| --- | --- |
-| `validate_counts()` | Validate grouped binomial data, including group identifiers and integer counts satisfying `0 <= y <= n`. |
-| `prepare_model_data()` | Convert patient-level data to grouped counts or validate existing grouped counts. |
-| `check_positive()` | Check that distribution parameters are positive finite scalars. |
-| `make_summary()` | Return model estimates in a consistent data-frame format. |
-| `fit_no_pooling()` | Fit independent Beta posteriors for each group. |
-| `fit_complete_pooling()` | Fit one common mutation probability using all groups. |
-| `fit_hyper_grid()` | Approximate the joint posterior of the shared hyperparameters and calculate normalized grid weights. |
-| `mixture_quantile()` | Compute quantiles of the posterior Beta mixture using its weighted CDF. |
-| `fit_partial_pooling()` | Fit the hierarchical model and integrate over hyperparameter uncertainty to obtain group-specific posterior summaries. |
-| `fit_all_models()` | Fit all three models and combine their results in a single data frame. Main entry point for simulation. |
-| `draw_posteriors()` | Generate posterior samples for all three models using the fitted hyperparameter grid for partial pooling. |
-| `draw_prior()` | Explore implied differences between hypothetical groups under the default uniform prior on mu and a selected Gamma hyperprior on kappa. Optional; not used in the current QMD. |
+The R module separates input validation, statistical inference, numerical integration, reproducible output, and visualization. Functions return ordinary R objects that can be passed to other functions, allowing the simulation and dashboard modules to reuse the same statistical implementation. The core model functions require only base R; plotting helpers additionally require `ggplot2` and `scales`.
 
-## 3. Usage for the simulation module
+### 1. Data preparation and validation
 
-Run the following code from the repository root. The simulation module does not need to render the QMD or reimplement the Bayesian models.
+| Function | Input | Output and purpose |
+| --- | --- | --- |
+| `validate_counts(data)` | Data frame containing `cancer_type`, `n`, `y` | Validated three-column data frame. Checks unique nonempty cancer labels, integer counts, positive sample sizes and `0 <= y <= n`. Stops on invalid input. |
+| `prepare_model_data(data, group_col, outcome_col, id_col)` | Aggregated counts or patient-level data with a group, binary mutation status and unique patient ID | One row per cancer type with `n` and `y`. Aggregated counts are validated directly; patient-level input is aggregated after checking IDs and outcomes. |
+| `check_positive(...)` | One or more numeric parameters | Checks that every parameter is a positive finite scalar; stops otherwise. Used for Beta and Gamma parameters. |
+| `make_summary(data, model, mean, lower, upper, posterior_sd)` | Grouped data and posterior summaries | Standardized data frame with observed proportions, posterior mean, SD, credible interval endpoints and shrinkage relative to the observed proportion. |
+| `select_demo_cancers(data)` | Full grouped cancer summary | Selects Colorectal Cancer, Esophagogastric Cancer and Small Bowel Cancer in a fixed order; stops if any are missing. Used only for the real-data demonstration, not simulation. |
+
+### 2. Statistical model fitting
+
+| Function | Input | Output and purpose |
+| --- | --- | --- |
+| `fit_no_pooling(data, a=1, b=1, interval=TRUE)` | Counts and independent Beta prior parameters | One posterior summary per cancer. Uses the conjugate posterior `Beta(a+y, b+n-y)` independently for each cancer. |
+| `fit_complete_pooling(data, a=1, b=1, interval=TRUE)` | Counts and common Beta prior parameters | One common posterior based on total mutations and total patients; returns the same posterior summary for each cancer. |
+| `fit_hyper_grid(data, shape=2, rate=0.1, mu_a=1, mu_b=1, grid_n=160, tail=1e-8)` | Counts, hyperprior parameters and grid settings | Data frame of candidate `mu`, `log_kappa`, `kappa`, `alpha`, `beta` and normalized joint posterior weights. Uses beta-binomial marginal likelihoods and the log-kappa Jacobian. Includes boundary mass as an attribute. |
+| `mixture_quantile(prob, A, B, w)` | Target probability, conditional Beta shapes and normalized grid weights | Numerical quantile of the weighted Beta mixture, solving `sum(w * pbeta(x, A, B)) = prob`. Used for equal-tailed credible intervals. |
+| `fit_partial_pooling(data, shape=2, rate=0.1, mu_a=1, mu_b=1, grid_n=160, interval=TRUE, details=FALSE)` | Counts and hierarchical hyperprior/grid settings | Group-specific posterior means, SDs and credible intervals after integrating out hyperparameters. Requires at least two groups. With `details=TRUE`, returns a list containing `summary` and `grid`. |
+| `fit_all_models(data, shape=2, rate=0.1, grid_n=160, interval=TRUE, mu_a=1, mu_b=1)` | Any valid grouped counts and model settings | Stacked summaries from all three models (`3 * K` rows for K groups). Main entry point for the simulation module; does not select particular cancers. |
+
+#### How partial pooling is implemented
+
+1. Construct a midpoint grid over `mu` and `log(kappa)` (25,600 points when `grid_n=160`).
+2. At each grid point, evaluate the log hyperprior and the sum of the beta-binomial log marginal likelihoods from all cancers. Add `log(kappa)` for the change of variables from kappa to log(kappa).
+3. Normalize the resulting weights. The grid approximates the joint posterior of the shared hyperparameters, not a grid of cancer-specific mutation probabilities.
+4. For cancer i, the conditional posterior at grid point j is `Beta(y_i + mu_j*kappa_j, n_i-y_i + (1-mu_j)*kappa_j)`.
+5. Average the conditional means using the normalized weights. Compute the posterior variance by the law of total variance and credible intervals by inverting the mixture CDF with `mixture_quantile()`.
+
+This deterministic numerical integration is not MCMC. It accounts for hyperparameter uncertainty rather than substituting fixed posterior means for the hyperparameters. `interval=FALSE` skips quantile calculation but still calculates posterior means and SDs.
+
+### 3. Posterior sampling and the real-data workflow
+
+| Function | Input | Output and purpose |
+| --- | --- | --- |
+| `draw_posteriors(data, grid, draws=4000, seed=777, a=1, b=1)` | Counts, fitted hyperparameter grid and random seed | List with `p` (draw, cancer_type, model, p) and `hyper` (draw, mu, kappa). Samples one shared hyperparameter pair per iteration for all partial-pooling groups and one common probability per iteration for complete pooling. The draws support density visualization; intervals are computed separately by quantile inversion. |
+| `draw_prior(shape=2, rate=0.1, draws=4000, seed=778)` | Gamma prior parameters and random seed | Prior draws of mu, kappa, two hypothetical group probabilities and their absolute difference. Illustrates prior-implied heterogeneity; retained for reuse but not used by the current demonstration. |
+| `fit_real_demo(data, shape=2, rate=0.1, grid_n=160, refined_grid_n=320, draws=4000, seed=777)` | Full cancer-summary data frame and fitting settings | Selects the three demonstration cancers, compares coarse and refined partial-pooling fits, fits all three models and generates posterior draws. Returns `data`, `results`, `posterior_draws`, `hyper_draws`, `mu_mean`, `kappa_mean` and `diagnostics`. Stops if posterior means/interval endpoints change by more than 0.0001 or refined-grid boundary mass exceeds 0.01. |
+| `export_real_demo(demo, output_dir="data")` | List from `fit_real_demo()` and output directory | Writes `bayesian_results.csv` and `bayesian_posterior_draws.csv`; invisibly returns the input list. This function intentionally has a file-writing side effect. |
+
+### 4. Visualization and interaction
+
+| Function | Input | Output and purpose |
+| --- | --- | --- |
+| `pooling_model_order()` | None | Character vector specifying No, Complete and Partial pooling order consistently across plots. |
+| `pooling_model_colors()` | None | Named character vector mapping the three models to consistent colors. |
+| `plot_pooling_forest(results)` | Model-summary data frame with interval endpoints | ggplot object comparing posterior means and 95% credible intervals; Figure 2. |
+| `plot_posterior_density(draws, selected_cancer)` | Posterior draws and a cancer label | ggplot density curves for the three models in the selected cancer; Figure 3. Changing the cancer filters draws without refitting. |
+| `shared_beta_density(mu, kappa, points=501)` | Fixed shared-distribution mean and concentration | Data frame of probability-grid values `p` and their Beta densities, evaluated at interior points of (0,1). |
+| `plot_shared_beta(mu, kappa)` | Fixed shared-distribution mean and concentration | ggplot of `Beta(mu*kappa, (1-mu)*kappa)`; Figure 4. Slider values are illustrative and do not change the fitted real-data models. |
+
+### 5. Examples and output contract
+
+Run from the repository root:
 
 ```r
 source("R/bayesian_models.R")
+counts <- read.csv("data/cancer_summary_all.csv")
+selected <- select_demo_cancers(counts)
 
-set.seed(777)
-p_true <- c(0.30, 0.35, 0.40)
-n <- c(20, 50, 100)
+# Inspect each statistical component separately.
+np <- fit_no_pooling(selected)
+cp <- fit_complete_pooling(selected)
+pp <- fit_partial_pooling(selected, details = TRUE)
+head(pp$grid)
+pp$summary
 
-simulated_counts <- data.frame(
-  cancer_type = c("A", "B", "C"),
-  n = n,
-  y = rbinom(length(n), size = n, prob = p_true)
-)
-
-results <- fit_all_models(
-  simulated_counts,
-  shape = 2,
-  rate = 0.1,
-  grid_n = 160,
-  interval = TRUE
-)
-
-head(results)
+# Reproduce Part 3, export dashboard data, and display its figures.
+demo <- fit_real_demo(counts)
+demo$diagnostics
+export_real_demo(demo)
+plot_pooling_forest(demo$results)
+plot_posterior_density(demo$posterior_draws, "Small Bowel Cancer")
+plot_shared_beta(mu = 0.65, kappa = 24)
 ```
 
-Each row corresponds to one group and one model. The main output columns are `cancer_type`, `n`, `y`, `observed`, `model`, `posterior_mean`, `posterior_sd`, `lower`, `upper`, and `shrinkage`.
+The model summary has one row per cancer and model. The key fields are:
 
-The simulation module can generate repeated datasets under different sample sizes and levels of between-group heterogeneity, then use the returned estimates and intervals to calculate bias, RMSE, and empirical coverage against the known true probabilities.
+- `n`, `y`, `observed`: patients, mutation count and observed proportion (`y/n`).
+- `posterior_mean`, `posterior_sd`: posterior expectation and standard deviation on the probability scale.
+- `lower`, `upper`: equal-tailed 95% credible interval endpoints (NA when intervals are disabled).
+- `shrinkage`: posterior mean minus the observed proportion, on the probability scale.
+- `change_pp`: added by `fit_real_demo()`; 100 times the difference between the current model's posterior mean and the no-pooling posterior mean for the same cancer.
 
-- Keep `interval = TRUE` when evaluating coverage. Use `interval = FALSE` for point-estimate-only experiments if needed.
-- Gamma hyperpriors use the **shape-rate** convention. The default prior on kappa is Gamma(2, 0.1).
-- Check grid accuracy on representative simulation scenarios before running large parallel experiments.
+For three cancers, the real-data results have nine rows and the default posterior-draw export has 36,000 rows (3 cancers x 3 models x 4,000 draws). The simulation module can call `fit_all_models()` directly in each independent replication, avoiding the real-data selection, plotting and file exports. Keeping these responsibilities separate supports functional composition and parallel computation.
 
-## 4. Usage for the dashboard
+## Reproduce the analysis
 
-| Visualization | Data source |
-| --- | --- |
-| Comparison of posterior means and 95% credible intervals | `bayesian_results.csv` |
-| Change from no pooling to partial pooling | `bayesian_results.csv` (`change_pp`, in percentage points; filter to `Partial pooling`) |
-| Posterior density by cancer type and model | `bayesian_posterior_draws.csv` (`p`, `cancer_type`, `model`) |
-| Optional hyperprior comparison | `bayesian_prior_sensitivity.csv` |
-
-The real-data results are fitted using all seven cancer types. Selecting a cancer type in the dashboard filters the displayed results; it does not refit the model. Changing the fitted set of cancer types requires refitting.
-
-The posterior draws correspond to the default hyperprior only. A hyperprior selector can update posterior means and intervals using the sensitivity CSV, but a matching density plot would require additional draws under the selected hyperprior.
-
-## 5. Reproduce the real-data analysis
-
-Requirements: R, Quarto, and the R packages `ggplot2`, `scales`, `knitr`, and `rmarkdown` (for HTML rendering). The model functions themselves require only base R.
-
-From the repository root, with `data/tp53_counts.csv` available:
+Install R, Quarto, and the packages shiny, ggplot2, scales, knitr and rmarkdown. Run from the repository root:
 
 ```bash
-quarto render bayesian_model.qmd --to html
+Rscript -e 'source("R/bayesian_models.R"); export_real_demo(fit_real_demo(read.csv("data/cancer_summary_all.csv")))'
+quarto serve bayesian_model.qmd
 ```
 
-The QMD fits the models, checks the numerical grid approximation using a finer grid, creates the figures, and exports the three Bayesian output CSVs when `export_results` is enabled (the default).
+The default hyperprior on kappa is Gamma(2, 0.1), in shape-rate form. The prior on mu is uniform. The real-data fit compares 160 and 320 midpoint grids for numerical convergence. The R implementation uses seed 777 for posterior draws. The supplied CSVs were calculated using an independent equivalent Python numerical implementation; regenerating them in R may change the Monte Carlo samples. R/Quarto rendering has not yet been tested.
 
-## 6. Key finding and motivation for simulation
+## Simulation handoff
 
-In the observed cancer cohorts, partial pooling and no pooling produce very similar posterior estimates. The large within-group sample sizes and substantial between-group heterogeneity help explain the limited amount of shrinkage. Complete pooling, in contrast, assigns the same estimated probability to every cancer type.
+The original base-R fitting functions and signatures are retained. For example:
 
-This motivates the simulation module: under what conditions does information borrowing improve estimation? Students can explore how sample size and between-group heterogeneity affect bias, RMSE, and coverage. Similar estimates in the real data alone do not establish which model is more accurate.
+```r
+source("R/bayesian_models.R")
+counts <- data.frame(cancer_type = c("A", "B", "C"),
+                     n = c(20, 20, 20), y = c(6, 8, 10))
+fit_all_models(counts, shape = 2, rate = 0.1, grid_n = 160,
+               interval = TRUE)
+```
+
+The return columns remain cancer_type, n, y, observed, model, posterior_mean, posterior_sd, lower, upper, shrinkage. Keep interval = TRUE for coverage. Simulation independently selects low, medium and high heterogeneity scenarios and can run without rendering the QMD.
+
+## Dashboard handoff
+
+- Figure 2 uses `bayesian_results.csv` (posterior_mean, lower, upper); change_pp is the change from no pooling in percentage points.
+- Figure 3 uses `bayesian_posterior_draws.csv` (draw, cancer_type, model, p), or `plot_posterior_density()` for the selected cancer.
+- Figure 4 uses `plot_shared_beta(mu, kappa)`; the sliders do not alter the fitted real-data estimates.
+- The QMD is a standalone Shiny demonstration, not the final integrated dashboard. The plotting and modeling helpers can be sourced independently.
+
+Partial pooling changes the estimate most for Small Bowel Cancer. Its narrower credible interval does not establish improved accuracy; Part 4 evaluates accuracy and coverage against known truths.
