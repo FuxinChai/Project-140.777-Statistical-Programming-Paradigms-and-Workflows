@@ -1,0 +1,229 @@
+---
+title: "Data collection"
+format: html
+editor: visual
+---
+
+## 1. Data Collection
+
+The data were obtained from the MSK-IMPACT Clinical Sequencing Cohort (MSK, Nature Medicine, 2017) through cBioPortal using the cbioportalR package.
+
+We collected sample IDs, patient IDs, cancer types, and TP53 mutation records. Since our project focuses on mutation prevalence rather than specific mutation types, TP53 mutation status was encoded as a binary variable at the sample level.
+
+```{r}
+library(cbioportalR)
+library(dplyr)
+
+# Connect to the public cBioPortal database
+set_cbioportal_db("public")
+
+study_id <- "msk_impact_2017"
+
+samples <- available_samples(study_id = study_id)
+
+# Retrieve TP53 mutation records
+mutations <- get_mutations_by_sample(
+  sample_id = samples$sampleId,
+  study_id = study_id,
+  genes = "TP53"
+)
+
+# Retrieve cancer type information
+clinical_data <- get_clinical_by_study(
+  study_id = study_id,
+  clinical_attribute = "CANCER_TYPE"
+)
+
+# Collapse all TP53 mutation types into a binary indicator:
+# 1 if a sample has at least one TP53 mutation, and 0 otherwise.
+raw_data <- clinical_data %>%
+  mutate(TP53_mutated = as.integer(
+    sampleId %in% mutations$sampleId
+  ))
+
+retrieved_at <- format(Sys.time(), tz = "UTC", usetz = TRUE)
+
+study_id
+retrieved_at
+packageVersion("cbioportalR")
+```
+
+```{r}
+sum(raw_data$TP53_mutated)
+nrow(mutations)
+```
+
+## 2. Data Cleaning
+
+### **2.1 Overview of Cancer Types**
+
+Instead of selecting the seven cancer types with the largest numbers of sample records, we retain all cancer types to allow greater flexibility in subsequent analyses.
+
+```{r}
+cancer_counts <- sort(table(raw_data$value), decreasing = TRUE)
+
+cancer_counts
+
+n_distinct(raw_data$value)
+```
+
+### **2.2 Patients with Multiple Samples**
+
+Some patients contributed more than one sample to the dataset. Since our analysis focuses on patient-level mutation prevalence, treating these samples as independent observations could give greater weight to patients with multiple samples. We therefore examined the number of sample records associated with each patient.
+
+```{r}
+patient_counts <- raw_data %>%
+  count(patientId, sort = TRUE)
+
+table(patient_counts$n)
+```
+
+### **2.3 Patients with Multiple Cancer Types**
+
+We examined whether each patient was associated with more than one cancer type within the entire dataset. Patients associated with multiple cancer types were subsequently excluded to ensure that each patient belonged to only one cancer group in our analysis.
+
+```{r}
+patient_types_counts <- raw_data %>%
+  group_by(patientId) %>%
+  summarise(n_cancer_types = n_distinct(value))
+
+table(patient_types_counts$n_cancer_types)
+```
+
+### **2.4 Consistency of Mutation Status**
+
+For patients with multiple samples but only one cancer type, we examined whether TP53 mutation status was consistent across their samples.
+
+```{r}
+patient_mutation_counts <- raw_data %>%
+  group_by(patientId) %>%
+  summarise(
+    n_samples = n_distinct(sampleId),
+    n_cancer_types = n_distinct(value),
+    n_mutation_status = n_distinct(TP53_mutated)
+  ) %>%
+  filter(n_samples > 1, n_cancer_types == 1)
+
+head(patient_mutation_counts)
+table(patient_mutation_counts$n_mutation_status)
+```
+
+### **2.5 Construction of the Patient-Level Dataset**
+
+Patients associated with multiple cancer types were excluded. For patients with multiple samples belonging to the same cancer type, TP53 mutation status was defined as 1 if at least one sample had a reported TP53 mutation, and 0 otherwise.
+
+The resulting dataset contains one observation per patient, including **patient ID**, **cancer type**, and **TP53 mutation status**.
+
+```{r}
+excluded_patients <- patient_types_counts %>%
+  filter(n_cancer_types > 1) %>%
+  pull(patientId)
+
+# Exclude these patients and aggregate to the patient level
+cleaned_data <- raw_data %>%
+  filter(!patientId %in% excluded_patients) %>%
+  group_by(patientId, value) %>%
+  summarise(
+    TP53_mutated = max(TP53_mutated),
+    .groups = "drop"
+  ) %>%
+  rename(cancer_type = value)
+
+cleaned_data
+```
+
+```{r}
+nrow(cleaned_data)
+
+n_distinct(cleaned_data$patientId)
+
+anyDuplicated(cleaned_data$patientId)
+
+colSums(is.na(cleaned_data))
+
+table(cleaned_data$TP53_mutated)
+```
+
+```{r}
+cleaned_data %>%
+  count(cancer_type, sort = TRUE) %>%
+  knitr::kable()
+
+n_distinct(cleaned_data$cancer_type)
+```
+
+```{r}
+cancer_summary <- cleaned_data %>%
+  group_by(cancer_type) %>%
+  summarise(
+    n = n(),
+    y = sum(TP53_mutated),
+    prevalence = y / n,
+    .groups = "drop"
+  ) %>%
+  arrange(desc(n))
+
+knitr::kable(cancer_summary, digits = 4)
+```
+
+### **2.6 Data Export**
+
+```{r}
+write.csv(
+  cleaned_data,
+  file = "data/cleaned_data_all.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  cancer_summary,
+  file = "data/cancer_summary_all.csv",
+  row.names = FALSE
+)
+```
+
+## 3. Exploratory Data Analysis
+
+```{r}
+cancer_summary %>%
+  mutate(
+    size_group = case_when(
+      n < 10 ~ "<10",
+      n < 50 ~ "10-49",
+      n < 100 ~ "50-99",
+      n < 500 ~ "100-499",
+      TRUE ~ "500+"
+    ),
+    size_group = factor(
+      size_group,
+      levels = c(
+        "<10", "10-49", "50-99",
+        "100-499", "500+"
+      )
+    )
+  ) %>%
+  count(size_group, name = "n_cancer_types")
+```
+
+
+```{r}
+#| fig-width: 8
+#| fig-height: 8
+
+library(ggplot2)
+ggplot(cancer_summary, 
+       aes(x = prevalence, 
+           y = reorder(cancer_type, n))) +
+  geom_point(aes(size = n)) +
+  scale_x_continuous(
+    labels = scales::label_percent(),
+    limits = c(0, 1)
+  ) +
+  labs(
+    title = "TP53 Mutation Prevalence across Cancer Types",
+    x = "Observed Mutation Prevalence",
+    y = "Cancer Type",
+    size = "Number of Patients"
+  ) +
+  theme_minimal()
+```
