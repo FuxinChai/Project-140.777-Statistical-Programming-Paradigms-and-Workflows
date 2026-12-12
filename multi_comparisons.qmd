@@ -1,0 +1,391 @@
+---
+title: "Model Comparison with Simulated Small Sample Size Cancers"
+subtitle: "Effects of small, medium, and large spread and genuine differences on partial pooling estimates"
+format: pdf
+execute:
+  echo: true
+  warning: true
+  message: false
+params:
+  data_path: "data/tp53_counts.csv"
+  group_col: "cancer_type"
+  outcome_col: "TP53_mutated"
+  id_col: "patientId"
+  gamma_shape: 2
+  gamma_rate: 0.1
+  grid_n: 160
+  refined_grid_n: 320
+  draws: 4000
+  export_results: true
+---
+
+## 1. Purpose
+
+Due to each cancer type having large sample sizes and mostly distinct mutation probabilities, the effects of pooling were not very obvious. For demonstrative purposes, we will compare simulated cancers with significantly smaller sample sizes (<20) under conditions of similar and dissilimar mutation probability.
+
+## 2. Data and reproducibility
+
+We will load the Bayesian models from `bayesian_models.R`.
+
+Furthermore, we will generate simulated cancer types to investigate situations not present in the original data. For reproducibility, we will set the following seed:
+
+```{r}
+library(ggplot2)
+source("R/bayesian_models.R")
+#| label: set seed
+set.seed(53283527)
+```
+
+
+## 3. Generate subsamples
+
+We will compare predicted mutation probabilities for four groups of simulated cancer types. The first three simulated cancer dataset will consist of seven types of cancer with 5-25 observations and various degrees of mutation probability spread around 0.5. The spread around 0.5 will be normally distributed based on a spread argument and clamped between 0 and the sample size of the cancer type. The fourth simulated cancer dataset will have six types of cancers with 5-25 observations and various degrees of mutation probability spread around 0.25, and an additional cancer type with 25 observations and a mutation probability of 0.8.
+
+Thus, we will have three simulations where no true difference exists at various levels of spread and a fourth simulation where one group is truly meaningfully different from the other groups.
+
+```{r}
+#| label: generate data
+generate_data <- function(spread) {
+  cancer_type <- c()
+  n <- c()
+  y <- c()
+  observed <- c()
+  for (i in 1:7) {
+    cancer_type <- c(cancer_type, paste("Cancer #",i,sep=""))
+    random_total <- round(runif(1, 5, 25))
+    n <- c(n, random_total)
+    random_observed <- max(0,min(random_total,
+                           round(random_total/2 + rnorm(1, 0, spread))))
+    y <- c(y, random_observed)
+    observed <- c(observed,random_observed/random_total)
+  }
+  return(data.frame(cancer_type,n,y,observed))
+}
+
+generate_data_special <- function(spread) {
+  cancer_type <- c()
+  n <- c()
+  y <- c()
+  observed <- c()
+  for (i in 1:6) {
+    cancer_type <- c(cancer_type, paste("Cancer #",i,sep=""))
+    random_total <- round(runif(1, 5, 25))
+    n <- c(n, random_total)
+    random_observed <- max(0,min(random_total,
+                           round(random_total/4 + rnorm(1, 0, 1))))
+    y <- c(y, random_observed)
+    observed <- c(observed,random_observed/random_total)
+  }
+
+  cancer_type <- c(cancer_type, "Special Cancer")
+  n <- c(n, 25)
+  y <- c(y, 20)
+  observed <- c(observed, 0.8)
+  return(data.frame(cancer_type,n,y,observed))
+}
+```
+
+
+```{r}
+#| label: subsamples
+diffsmall_data <- generate_data(1)
+diffmedium_data <- generate_data(2)
+difflarge_data <- generate_data(3)
+diffspecial_data <- generate_data_special()
+```
+
+
+## 4. Fit models
+
+The same hyperparameters were used as in the previous report.
+
+```{r}
+#| label: fit-models1
+#| echo: false
+shape <- params$gamma_shape
+rate <- params$gamma_rate
+
+fit_checked <- function(data, shape, rate) {
+  stopifnot(params$refined_grid_n > params$grid_n)
+  coarse <- fit_partial_pooling(data, shape = shape, rate = rate,
+                               grid_n = params$grid_n, details = TRUE)
+  fine <- fit_partial_pooling(data, shape = shape, rate = rate,
+                             grid_n = params$refined_grid_n, details = TRUE)
+  cols <- c("posterior_mean", "lower", "upper")
+  change <- max(abs(as.matrix(coarse$summary[cols]) -
+                    as.matrix(fine$summary[cols])))
+  if (change > 1e-4 || attr(fine$grid, "boundary_mass") > 0.01) {
+    stop("Grid check failed: review integration bounds or increase grid resolution.")
+  }
+  fine
+}
+
+simulated_models <- c()
+
+np <- fit_no_pooling(diffsmall_data)
+cp <- fit_complete_pooling(diffsmall_data)
+partial <- fit_checked(diffsmall_data, shape, rate)
+
+model_results <- rbind(np, cp, partial$summary)
+# Percentage-point differences, not relative percent changes.
+model_results$change_pp <- 100 * (model_results$posterior_mean -
+  np$posterior_mean[match(model_results$cancer_type, np$cancer_type)])
+
+model_order <- c("No pooling", "Complete pooling", "Partial pooling")
+model_results$model <- factor(model_results$model, levels = model_order)
+model_colors <- c("No pooling" = "#486B95", "Complete pooling" = "#B76A26",
+                  "Partial pooling" = "#167C71")
+
+mu_mean <- sum(partial$grid$weight * partial$grid$mu)
+kappa_mean <- sum(partial$grid$weight * partial$grid$kappa)
+fmt_pct <- function(x) sprintf("%.1f%%", 100 * x)
+```
+
+```{r}
+#| label: fig-pooling1
+#| fig-cap: "Posterior means and 95% credible intervals under the three pooling strategies (small spread)."
+#| echo: false
+#| fig-width: 7
+#| fig-height: 5.2
+#| out-width: "100%"
+plot_results <- model_results
+cancer_order <- diffsmall_data$cancer_type[order(diffsmall_data$observed)]
+plot_results$cancer_type <- factor(plot_results$cancer_type,
+                                   levels = cancer_order)
+labels_n <- setNames(paste0(diffsmall_data$cancer_type, "\n(n = ",
+                            diffsmall_data$n, ")"), diffsmall_data$cancer_type)
+
+p_compare_small <- ggplot(plot_results,
+                    aes(posterior_mean, cancer_type, colour = model,
+                        shape = model)) +
+  geom_pointrange(aes(xmin = lower, xmax = upper),
+                  orientation = "y", position = position_dodge(width = 0.68),
+                  linewidth = 0.5, size = 0.45) +
+  scale_y_discrete(labels = labels_n) +
+  scale_x_continuous(labels = scales::label_percent(accuracy = 1),
+                     breaks = seq(0, 1, 0.1)) +
+  coord_cartesian(xlim = c(max(0, min(plot_results$lower) - 0.03),
+                           min(1, max(plot_results$upper) + 0.03))) +
+  scale_colour_manual(values = model_colors, name = NULL) +
+  scale_shape_manual(values = c("No pooling" = 1, "Complete pooling" = 17,
+                                 "Partial pooling" = 16), name = NULL) +
+  guides(colour = guide_legend(nrow = 2, byrow = TRUE),
+         shape = guide_legend(nrow = 2, byrow = TRUE)) +
+  labs(x = "TP53 mutation probability (small spread)", y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        axis.text.y = element_text(lineheight = 0.95),
+        plot.margin = margin(6, 12, 6, 6))
+p_compare_small
+
+simulated_models <- c(simulated_models,model_results)
+```
+
+```{r} 
+#| label: fit-models2
+#| echo: false
+np <- fit_no_pooling(diffmedium_data)
+cp <- fit_complete_pooling(diffmedium_data)
+partial <- fit_checked(diffmedium_data, shape, rate)
+
+model_results <- rbind(np, cp, partial$summary)
+# Percentage-point differences, not relative percent changes.
+model_results$change_pp <- 100 * (model_results$posterior_mean -
+  np$posterior_mean[match(model_results$cancer_type, np$cancer_type)])
+
+model_order <- c("No pooling", "Complete pooling", "Partial pooling")
+model_results$model <- factor(model_results$model, levels = model_order)
+model_colors <- c("No pooling" = "#486B95", "Complete pooling" = "#B76A26",
+                  "Partial pooling" = "#167C71")
+
+mu_mean <- sum(partial$grid$weight * partial$grid$mu)
+kappa_mean <- sum(partial$grid$weight * partial$grid$kappa)
+fmt_pct <- function(x) sprintf("%.1f%%", 100 * x)
+```
+
+```{r}
+#| label: fig-pooling2
+#| fig-cap: "Posterior means and 95% credible intervals under the three pooling strategies (medium spread)."
+#| echo: false
+#| fig-width: 7
+#| fig-height: 5.2
+#| out-width: "100%"
+plot_results <- model_results
+cancer_order <- diffmedium_data$cancer_type[order(diffmedium_data$observed)]
+plot_results$cancer_type <- factor(plot_results$cancer_type,
+                                   levels = cancer_order)
+labels_n <- setNames(paste0(diffmedium_data$cancer_type, "\n(n = ",
+                            diffmedium_data$n, ")"), diffmedium_data$cancer_type)
+
+p_compare_medium <- ggplot(plot_results,
+                    aes(posterior_mean, cancer_type, colour = model,
+                        shape = model)) +
+  geom_pointrange(aes(xmin = lower, xmax = upper),
+                  orientation = "y", position = position_dodge(width = 0.68),
+                  linewidth = 0.5, size = 0.45) +
+  scale_y_discrete(labels = labels_n) +
+  scale_x_continuous(labels = scales::label_percent(accuracy = 1),
+                     breaks = seq(0, 1, 0.1)) +
+  coord_cartesian(xlim = c(max(0, min(plot_results$lower) - 0.03),
+                           min(1, max(plot_results$upper) + 0.03))) +
+  scale_colour_manual(values = model_colors, name = NULL) +
+  scale_shape_manual(values = c("No pooling" = 1, "Complete pooling" = 17,
+                                 "Partial pooling" = 16), name = NULL) +
+  guides(colour = guide_legend(nrow = 2, byrow = TRUE),
+         shape = guide_legend(nrow = 2, byrow = TRUE)) +
+  labs(x = "TP53 mutation probability (medium spread)", y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        axis.text.y = element_text(lineheight = 0.95),
+        plot.margin = margin(6, 12, 6, 6))
+p_compare_medium
+
+simulated_models <- c(simulated_models,model_results)
+```
+
+```{r}
+#| label: fit-models3
+#| echo: false
+np <- fit_no_pooling(difflarge_data)
+cp <- fit_complete_pooling(difflarge_data)
+partial <- fit_checked(difflarge_data, shape, rate)
+
+model_results <- rbind(np, cp, partial$summary)
+# Percentage-point differences, not relative percent changes.
+model_results$change_pp <- 100 * (model_results$posterior_mean -
+  np$posterior_mean[match(model_results$cancer_type, np$cancer_type)])
+
+model_order <- c("No pooling", "Complete pooling", "Partial pooling")
+model_results$model <- factor(model_results$model, levels = model_order)
+model_colors <- c("No pooling" = "#486B95", "Complete pooling" = "#B76A26",
+                  "Partial pooling" = "#167C71")
+
+mu_mean <- sum(partial$grid$weight * partial$grid$mu)
+kappa_mean <- sum(partial$grid$weight * partial$grid$kappa)
+fmt_pct <- function(x) sprintf("%.1f%%", 100 * x)
+```
+
+```{r}
+#| label: fig-pooling3
+#| fig-cap: "Posterior means and 95% credible intervals under the three pooling strategies (large spread)."
+#| echo: false
+#| fig-width: 7
+#| fig-height: 5.2
+#| out-width: "100%"
+plot_results <- model_results
+cancer_order <- difflarge_data$cancer_type[order(difflarge_data$observed)]
+plot_results$cancer_type <- factor(plot_results$cancer_type,
+                                   levels = cancer_order)
+labels_n <- setNames(paste0(difflarge_data$cancer_type, "\n(n = ",
+                            difflarge_data$n, ")"), difflarge_data$cancer_type)
+
+p_compare_large <- ggplot(plot_results,
+                    aes(posterior_mean, cancer_type, colour = model,
+                        shape = model)) +
+  geom_pointrange(aes(xmin = lower, xmax = upper),
+                  orientation = "y", position = position_dodge(width = 0.68),
+                  linewidth = 0.5, size = 0.45) +
+  scale_y_discrete(labels = labels_n) +
+  scale_x_continuous(labels = scales::label_percent(accuracy = 1),
+                     breaks = seq(0, 1, 0.1)) +
+  coord_cartesian(xlim = c(max(0, min(plot_results$lower) - 0.03),
+                           min(1, max(plot_results$upper) + 0.03))) +
+  scale_colour_manual(values = model_colors, name = NULL) +
+  scale_shape_manual(values = c("No pooling" = 1, "Complete pooling" = 17,
+                                 "Partial pooling" = 16), name = NULL) +
+  guides(colour = guide_legend(nrow = 2, byrow = TRUE),
+         shape = guide_legend(nrow = 2, byrow = TRUE)) +
+  labs(x = "TP53 mutation probability (large spread)", y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        axis.text.y = element_text(lineheight = 0.95),
+        plot.margin = margin(6, 12, 6, 6))
+p_compare_large
+
+simulated_models <- c(simulated_models,model_results)
+```
+
+```{r}
+#| label: fit-models4
+#| echo: false
+np <- fit_no_pooling(diffspecial_data)
+cp <- fit_complete_pooling(diffspecial_data)
+partial <- fit_checked(diffspecial_data, shape, rate)
+
+model_results <- rbind(np, cp, partial$summary)
+# Percentage-point differences, not relative percent changes.
+model_results$change_pp <- 100 * (model_results$posterior_mean -
+  np$posterior_mean[match(model_results$cancer_type, np$cancer_type)])
+
+model_order <- c("No pooling", "Complete pooling", "Partial pooling")
+model_results$model <- factor(model_results$model, levels = model_order)
+model_colors <- c("No pooling" = "#486B95", "Complete pooling" = "#B76A26",
+                  "Partial pooling" = "#167C71")
+
+mu_mean <- sum(partial$grid$weight * partial$grid$mu)
+kappa_mean <- sum(partial$grid$weight * partial$grid$kappa)
+fmt_pct <- function(x) sprintf("%.1f%%", 100 * x)
+```
+
+```{r}
+#| label: fig-pooling4
+#| fig-cap: "Posterior means and 95% credible intervals under the three pooling strategies (legitimate difference)."
+#| echo: false
+#| fig-width: 7
+#| fig-height: 5.2
+#| out-width: "100%"
+plot_results <- model_results
+cancer_order <- diffspecial_data$cancer_type[order(diffspecial_data$observed)]
+plot_results$cancer_type <- factor(plot_results$cancer_type,
+                                   levels = cancer_order)
+labels_n <- setNames(paste0(diffspecial_data$cancer_type, "\n(n = ",
+                            diffspecial_data$n, ")"), diffspecial_data$cancer_type)
+
+p_compare_special <- ggplot(plot_results,
+                    aes(posterior_mean, cancer_type, colour = model,
+                        shape = model)) +
+  geom_pointrange(aes(xmin = lower, xmax = upper),
+                  orientation = "y", position = position_dodge(width = 0.68),
+                  linewidth = 0.5, size = 0.45) +
+  scale_y_discrete(labels = labels_n) +
+  scale_x_continuous(labels = scales::label_percent(accuracy = 1),
+                     breaks = seq(0, 1, 0.1)) +
+  coord_cartesian(xlim = c(max(0, min(plot_results$lower) - 0.03),
+                           min(1, max(plot_results$upper) + 0.03))) +
+  scale_colour_manual(values = model_colors, name = NULL) +
+  scale_shape_manual(values = c("No pooling" = 1, "Complete pooling" = 17,
+                                 "Partial pooling" = 16), name = NULL) +
+  guides(colour = guide_legend(nrow = 2, byrow = TRUE),
+         shape = guide_legend(nrow = 2, byrow = TRUE)) +
+  labs(x = "TP53 mutation probability (large spread)", y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(),
+        axis.text.y = element_text(lineheight = 0.95),
+        plot.margin = margin(6, 12, 6, 6))
+p_compare_special
+
+simulated_models <- c(simulated_models,model_results)
+```
+
+As predicted, there is a more meaningful difference between no pooling and partial pooling when the sample sizes are small. The partial pooling estimates are noticeably closer to the target (i.e., complete pooling) proportion (~50%) than the no pooling estimates are in the first three simulations. Thus, when sample sizes are small and no meaningful differences truly exist between groups, partial pooling is effective at bring estimates closer to the true value. However, unlike the complete pooling estimate, the partial pooling estimate still respects larger groups that deviate somewhat from the complete pooling estimate (e.g, Cancer #5 in the medium spread simulation) and groups that deviate massively from the complete pooling estimate (e.g., Cancer #3 in the medium spread simulation).
+
+Furthermore, in simulation 4, there is a legitimate difference between the "special" cancer type and the other six cancer types. This is reflected where the complete pooling estimate (~40%) being quite different from either "true" proportions (25% for the normal cancer types, 80% for the special cancer type). However, the partial pooling estimates closely match the no pooling estimates for each of the normal cancer types (in the case of Cancer #3, being actually further from the complete pooling estimate than the no pooling estimate is), which also reflect the true proportion for normal cancer types in this simulation (25%). Conversely, the partial pooling estimate for the special cancer type is close to the true proportion (80%), but is noticeably reduced towards the completely pooling estimate.
+
+Thus, when sample sizes are small, Bayesian partial pooling methods are useful for reducing the ability of noisy data to result in overfit no pooling estimates while still giving (slightly conservative) weight to groups that are likely to be truly meaningfully different.
+
+## 5. Dashboard
+
+### 5.1 Export dashboard data
+
+```{r}
+#| label: export-dashboard
+#| echo: false
+if (isTRUE(params$export_results)) {
+  dir.create("data", showWarnings = FALSE, recursive = TRUE)
+  write.csv(simulated_models, "data/simulated_results.csv", row.names = FALSE)
+}
+```
+
+| File in `data/` | Dashboard use |
+|---|---|
+| `simulated_results.csv` | Simulated model estimates |
