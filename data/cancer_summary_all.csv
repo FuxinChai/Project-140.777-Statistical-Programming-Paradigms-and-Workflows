@@ -1,0 +1,59 @@
+"cancer_type","n","y","prevalence"
+"Non-Small Cell Lung Cancer",1556,864,0.555269922879177
+"Breast Cancer",1240,517,0.416935483870968
+"Colorectal Cancer",977,707,0.723643807574207
+"Prostate Cancer",621,187,0.301127214170692
+"Glioma",513,202,0.393762183235867
+"Pancreatic Cancer",482,283,0.587136929460581
+"Soft Tissue Sarcoma",438,88,0.200913242009132
+"Bladder Cancer",402,163,0.40547263681592
+"Melanoma",349,73,0.209169054441261
+"Hepatobiliary Cancer",343,91,0.26530612244898
+"Renal Cell Carcinoma",322,49,0.152173913043478
+"Esophagogastric Cancer",315,221,0.701587301587302
+"Germ Cell Tumor",276,31,0.11231884057971
+"Thyroid Cancer",221,39,0.176470588235294
+"Ovarian Cancer",215,153,0.711627906976744
+"Endometrial Cancer",210,112,0.533333333333333
+"Cancer of Unknown Primary",180,81,0.45
+"Head and Neck Cancer",178,80,0.449438202247191
+"Skin Cancer, Non-Melanoma",144,74,0.513888888888889
+"Bone Cancer",129,20,0.155038759689922
+"Mature B-Cell Neoplasms",129,30,0.232558139534884
+"Gastrointestinal Stromal Tumor",124,8,0.0645161290322581
+"Mesothelioma",106,10,0.0943396226415094
+"Salivary Gland Cancer",104,21,0.201923076923077
+"Uterine Sarcoma",91,34,0.373626373626374
+"Small Cell Lung Cancer",81,70,0.864197530864197
+"Appendiceal Cancer",76,28,0.368421052631579
+"Peripheral Nervous System",70,1,0.0142857142857143
+"CNS Cancer",48,0,0
+"Cervical Cancer",47,10,0.212765957446809
+"Gastrointestinal Neuroendocrine Tumor",43,10,0.232558139534884
+"Small Bowel Cancer",34,18,0.529411764705882
+"Anal Cancer",30,2,0.0666666666666667
+"Mature T and NK Neoplasms",27,4,0.148148148148148
+"Adrenocortical Carcinoma",25,9,0.36
+"Histiocytosis",19,0,0
+"Sex Cord Stromal Tumor",18,1,0.0555555555555556
+"Thymic Tumor",18,2,0.111111111111111
+"Ampullary Cancer",15,8,0.533333333333333
+"Nerve Sheath Tumor",15,0,0
+"Miscellaneous Neuroepithelial Tumor",9,2,0.222222222222222
+"Ampullary Carcinoma",8,6,0.75
+"Penile Cancer",7,2,0.285714285714286
+"Embryonal Tumor",6,1,0.166666666666667
+"Miscellaneous Brain Tumor",6,0,0
+"Hodgkin Lymphoma",5,1,0.2
+"Non-Hodgkin Lymphoma",5,0,0
+"Sellar Tumor",5,1,0.2
+"Pheochromocytoma",4,0,0
+"Retinoblastoma",4,0,0
+"Vaginal Cancer",4,1,0.25
+"Gestational Trophoblastic Disease",3,0,0
+"Pineal Tumor",3,0,0
+"Wilms Tumor",2,1,0.5
+"Adrenocortical Adenoma",1,1,1
+"Leukemia",1,0,0
+"Mastocytosis",1,0,0
+"T-Lymphoblastic Leukemia/Lymphoma",1,0,0
