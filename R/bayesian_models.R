@@ -190,3 +190,121 @@ draw_prior <- function(shape = 2, rate = 0.1, draws = 4000L, seed = 778L) {
   p2 <- rbeta(draws, mu * kappa, (1 - mu) * kappa)
   data.frame(mu = mu, kappa = kappa, p1 = p1, p2 = p2, gap = abs(p1 - p2))
 }
+
+# ---- Parts 2 and 3: real-data demonstration and dashboard helpers ----
+# The original fitting functions above remain independent of ggplot2 and Shiny.
+
+select_demo_cancers <- function(data) {
+  selected <- c("Colorectal Cancer", "Esophagogastric Cancer", "Small Bowel Cancer")
+  counts <- validate_counts(data)
+  idx <- match(selected, counts$cancer_type)
+  if (anyNA(idx)) stop("Missing selected cancers: ", paste(selected[is.na(idx)], collapse = ", "))
+  validate_counts(counts[idx, , drop = FALSE])
+}
+
+fit_real_demo <- function(data, shape = 2, rate = 0.1, grid_n = 160L,
+                          refined_grid_n = 320L, draws = 4000L, seed = 777L) {
+  data <- select_demo_cancers(data)
+  if (refined_grid_n <= grid_n) stop("Refined grid must be larger than coarse grid.")
+  coarse <- fit_partial_pooling(data, shape = shape, rate = rate,
+                               grid_n = grid_n, details = TRUE)
+  partial <- fit_partial_pooling(data, shape = shape, rate = rate,
+                                grid_n = refined_grid_n, details = TRUE)
+  cols <- c("posterior_mean", "lower", "upper")
+  max_change <- max(abs(as.matrix(coarse$summary[cols]) -
+                        as.matrix(partial$summary[cols])))
+  boundary_mass <- attr(partial$grid, "boundary_mass")
+  if (max_change > 1e-4 || boundary_mass > 0.01) {
+    stop("Grid check failed: increase resolution or review integration bounds.")
+  }
+  np <- fit_no_pooling(data)
+  cp <- fit_complete_pooling(data)
+  results <- rbind(np, cp, partial$summary)
+  results$change_pp <- 100 * (results$posterior_mean -
+    np$posterior_mean[match(results$cancer_type, np$cancer_type)])
+  posterior <- draw_posteriors(data, partial$grid, draws = draws, seed = seed)
+  grid <- partial$grid
+  list(data = data, results = results, posterior_draws = posterior$p,
+       hyper_draws = posterior$hyper,
+       mu_mean = sum(grid$weight * grid$mu),
+       kappa_mean = sum(grid$weight * grid$kappa),
+       diagnostics = data.frame(max_change = max_change, boundary_mass = boundary_mass,
+                                grid_n = grid_n, refined_grid_n = refined_grid_n))
+}
+
+export_real_demo <- function(demo, output_dir = "data") {
+  dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+  write.csv(demo$results, file.path(output_dir, "bayesian_results.csv"), row.names = FALSE)
+  write.csv(demo$posterior_draws, file.path(output_dir, "bayesian_posterior_draws.csv"), row.names = FALSE)
+  invisible(demo)
+}
+
+pooling_model_order <- function() c("No pooling", "Complete pooling", "Partial pooling")
+pooling_model_colors <- function() c("No pooling" = "#486B95", "Complete pooling" = "#B76A26",
+                                     "Partial pooling" = "#167C71")
+
+plot_pooling_forest <- function(results) {
+  models <- pooling_model_order()
+  groups <- unique(results[, c("cancer_type", "n", "observed")])
+  groups <- groups[order(groups$observed), , drop = FALSE]
+  labels <- setNames(paste0(groups$cancer_type, " (n = ", groups$n, ")"), groups$cancer_type)
+  results$cancer_type <- factor(results$cancer_type, levels = groups$cancer_type)
+  results$model <- factor(results$model, levels = models)
+  ggplot2::ggplot(results, ggplot2::aes(x = posterior_mean, y = cancer_type,
+                                       colour = model, shape = model, group = model)) +
+    ggplot2::geom_pointrange(ggplot2::aes(xmin = lower, xmax = upper),
+                             orientation = "y", position = ggplot2::position_dodge(width = 0.65),
+                             linewidth = 0.55, size = 0.6) +
+    ggplot2::scale_y_discrete(labels = labels) +
+    ggplot2::scale_x_continuous(labels = scales::label_percent(accuracy = 1)) +
+    ggplot2::coord_cartesian(xlim = c(max(0, min(results$lower) - .04),
+                                      min(1, max(results$upper) + .04))) +
+    ggplot2::scale_colour_manual(values = pooling_model_colors(), name = NULL) +
+    ggplot2::scale_shape_manual(values = c("No pooling" = 1, "Complete pooling" = 17,
+                                          "Partial pooling" = 16), name = NULL) +
+    ggplot2::labs(x = "TP53 mutation probability", y = NULL) +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(legend.position = "top", panel.grid.minor = ggplot2::element_blank())
+}
+
+plot_posterior_density <- function(draws, selected_cancer) {
+  models <- pooling_model_order()
+  d <- draws[draws$cancer_type == selected_cancer, , drop = FALSE]
+  if (!nrow(d)) stop("Unknown cancer type: ", selected_cancer)
+  d$model <- factor(d$model, levels = models)
+  ggplot2::ggplot(d, ggplot2::aes(x = p, colour = model, linetype = model)) +
+    ggplot2::geom_density(linewidth = 0.95, trim = FALSE) +
+    ggplot2::scale_colour_manual(values = pooling_model_colors(), name = NULL) +
+    ggplot2::scale_linetype_manual(values = c("No pooling" = "dashed",
+                                             "Complete pooling" = "dotdash",
+                                             "Partial pooling" = "solid"), name = NULL) +
+    ggplot2::scale_x_continuous(labels = scales::label_percent(accuracy = 1)) +
+    ggplot2::coord_cartesian(xlim = c(max(0, min(d$p) - .025), min(1, max(d$p) + .025))) +
+    ggplot2::labs(title = selected_cancer, x = "TP53 mutation probability",
+                  y = "Posterior density") +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(legend.position = "top", panel.grid.minor = ggplot2::element_blank())
+}
+
+shared_beta_density <- function(mu, kappa, points = 501L) {
+  check_positive(mu, kappa)
+  if (mu >= 1) stop("mu must lie strictly between 0 and 1.")
+  # Avoid the endpoints for Beta distributions that can have singular densities.
+  p <- seq(0.0001, 0.9999, length.out = points)
+  data.frame(p = p, density = dbeta(p, mu * kappa, (1 - mu) * kappa))
+}
+
+plot_shared_beta <- function(mu, kappa) {
+  d <- shared_beta_density(mu, kappa)
+  ggplot2::ggplot(d, ggplot2::aes(x = p, y = density)) +
+    ggplot2::geom_area(fill = "#167C71", alpha = .14) +
+    ggplot2::geom_line(colour = "#167C71", linewidth = 1.1) +
+    ggplot2::geom_vline(xintercept = mu, linetype = "dashed", colour = "#486B95") +
+    ggplot2::scale_x_continuous(breaks = seq(0, 1, .2),
+                                labels = scales::label_percent(accuracy = 1), limits = c(0, 1)) +
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0, .08))) +
+    ggplot2::labs(x = "Cancer-specific mutation probability", y = "Density",
+                  subtitle = sprintf("Beta(%.2f, %.2f)", mu * kappa, (1 - mu) * kappa)) +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(panel.grid.minor = ggplot2::element_blank())
+}
