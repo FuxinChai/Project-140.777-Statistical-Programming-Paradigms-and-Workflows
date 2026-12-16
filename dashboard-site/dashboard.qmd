@@ -1,0 +1,53 @@
+---
+title: "Bayesian Pooling Explorer"
+format:
+  html:
+    title-block: false
+    embed-resources: false
+    page-layout: full
+    toc: false
+    include-in-header:
+      text: |
+        <link rel="stylesheet" href="style.css">
+---
+
+```{=html}
+<header class="top"><a href="#overview">Bayesian Pooling Explorer</a><nav aria-label="Lesson sections"><a href="#data">Data</a><a href="#models">Models</a><a href="#real">Real estimates</a><a href="#experiment">Experiments</a><a href="#conclusion">Conclusion</a></nav></header>
+<div class="hero" id="overview"><div class="wrap hero-grid"><div>
+<p class="eyebrow">A TP53 statistics lab</p>
+<h1>When does sharing<br>data help?</h1>
+<p>Estimate mutation rates across cancer types. See how Bayesian models trade off learning from a group’s own patients and borrowing information from other groups.</p>
+<a class="action" href="#experiment">Explore the experiments</a>
+</div><div class="hero-figure" aria-label="Illustration of pooling with three hypothetical rates">
+<p class="eyebrow">The intuition</p><h2>Three groups, three approaches</h2>
+<div class="demo"><span>Separate estimates</span><i style="--points: 18%,47%,83%"></i></div>
+<div class="demo"><span>One shared estimate</span><i class="one"></i></div>
+<div class="demo"><span>Estimates move toward one another</span><i class="partial"></i></div>
+<p>Illustrative rates • 0–100%</p>
+</div></div></div>
+<div class="wrap lesson">
+<section id="data"><p class="eyebrow">The cohort</p><h2>How different are the observed rates?</h2>
+<p>TP53 mutation prevalence is the share of patients with a reported TP53 mutation within a cancer type. These rates come from the project’s cleaned cBioPortal MSK-IMPACT cohort.</p>
+<div class="panel"><label>Find a cancer type <input id="search" type="search" placeholder="e.g. Small Bowel"></label><div id="cohort" class="cohort" aria-live="polite"></div></div></section>
+<section id="models"><p class="eyebrow">The models</p><h2>What does it mean to pool?</h2>
+<p>Each cancer type contributes a mutation count <var>yᵢ</var> among <var>nᵢ</var> patients. The likelihood is Binomial(<var>nᵢ</var>, <var>pᵢ</var>), where <var>pᵢ</var> is the rate we want to estimate.</p>
+<div class="cards"><article><h3>No pooling</h3><p>Estimate each rate from its own patients.</p><code>pᵢ ∼ Beta(1, 1) independently</code></article><article><h3>Complete pooling</h3><p>Combine the patients and estimate one shared rate.</p><code>pᵢ = p; p ∼ Beta(1, 1)</code></article><article><h3>Partial pooling</h3><p>Estimate separate rates linked by a shared distribution.</p><code>pᵢ ∼ Beta(μκ, (1 − μ)κ)</code></article></div>
+<div class="panel"><h3>Explore the shared distribution</h3><p>Keep μ fixed and increase κ. Watch how the distribution concentrates around the same mean. A tighter shared distribution gives more weight to the common center, all else equal.</p><div class="controls"><label>μ · shared mean <output id="mu-value"></output><input type="range" id="mu" min=".2" max=".8" step=".01" value=".65"></label><label>κ · concentration <output id="k-value"></output><input type="range" id="k" min="5" max="100" value="24"></label></div><canvas id="beta" role="img" aria-label="Illustrative Beta distribution controlled by mean and concentration"></canvas><p id="beta-note"></p></div></section>
+<section id="real"><p class="eyebrow">Real data</p><h2>Look closely at the smaller cohort</h2><p>The final report compares colorectal, esophagogastric and small bowel cancer. Compare the three models’ posterior means and 95% credible intervals, then select a cancer type to inspect its posterior distribution.</p>
+<div class="split"><div class="panel"><h3>Posterior estimates</h3><div class="legend"></div><canvas id="real-forest" role="img" aria-label="Forest plot of the three published demonstration cohorts"></canvas><div id="real-table"></div></div><div class="panel"><h3>Posterior density</h3><label>Cancer type <select id="cancer"></select></label><canvas id="density" role="img" aria-label="Posterior density by model for the selected cancer type"></canvas><p id="real-note"></p></div></div></section>
+<section id="experiment"><p class="eyebrow">The experiments</p><h2>Test your prediction</h2><p>Start with similar cancer types. Predict which model will be closest to the reference rates, then try a combination with much larger differences.</p>
+<div class="panel"><h3>Subsampling across 100 combinations</h3><p>In the final repository experiment, each round draws 30 patients per cancer type without replacement. Each combination is evaluated over 100 rounds. The full-cohort observed rates are the reference.</p><div class="controls"><label>Combination ranked by between-cancer SD <output id="rank"></output><input id="combo" type="range" min="1" max="100" value="1"></label><label>Error measure <select id="scale"><option value="mse">Mean squared error (MSE)</option><option value="rmse">RMSE in percentage points</option></select></label></div>
+<div class="legend"></div><canvas id="trend" role="img" aria-label="Error versus between-cancer heterogeneity across 100 combinations"></canvas><div class="prediction"><label>Which model do you expect to have the lowest error? <select id="prediction"><option value="">Choose a model</option><option>No pooling</option><option>Complete pooling</option><option>Partial pooling</option></select></label><p id="combo-note" aria-live="polite"></p></div><div class="split"><div id="reference"></div><div id="error-table"></div></div>
+<details><summary>Compare the fits in one prespecified draw</summary><p>These are the estimates in the first saved round of the selected combination.</p><div id="first"></div></details></div>
+<div class="panel"><h3>Controlled sample-size experiment</h3><p>Use the original project plan to isolate the role of sample size. For each heterogeneity level, three cancer types supply the simulated true rates. Each setting uses 500 independent binomial datasets.</p>
+<div class="controls"><label>Patients per cancer type <select id="size"><option>20</option><option>100</option><option>500</option></select></label><label>Heterogeneity <select id="hetero"><option>Low</option><option>Medium</option><option>High</option></select></label></div>
+<p id="scenario-note"></p><div class="legend"></div><canvas id="sim-forest" role="img" aria-label="One simulated replicate with credible intervals and true rates"></canvas><p>Black diamonds mark the simulated true rates. Dots and lines show posterior means and 95% credible intervals.</p>
+<p id="controlled-note" aria-live="polite"></p><div id="metrics"></div><details><summary>How to read the metrics</summary><p>Mean absolute bias measures systematic error. RMSE measures overall error and gives larger misses more weight. Coverage is the percentage of intervals containing the true rate. For 95% credible intervals, compare it with 95%. Rates and errors are shown in percentage points where marked pp.</p></details>
+<h3>Compare all nine scenarios</h3><label>Performance metric <select id="overall-metric"><option value="rmse">RMSE (pp)</option><option value="bias">Mean absolute bias (pp)</option><option value="coverage">Coverage (%)</option></select></label>
+<div class="cards"><div><h4>Low</h4><canvas id="overall-Low"></canvas></div><div><h4>Medium</h4><canvas id="overall-Medium"></canvas></div><div><h4>High</h4><canvas id="overall-High"></canvas></div></div></div></section>
+<section id="conclusion"><p class="eyebrow">Take it back to the question</p><h2>When would you borrow information?</h2><p id="takeaway"></p><p>Pooling can reduce sampling noise when rates are similar. When groups differ, sharing can pull estimates away from their own rates. The selected cancer combinations describe these experiments. The full-cohort reference rates still have sampling uncertainty.</p>
+<p class="methods"><strong>Programming workflow</strong> · cBioPortal API and cohort cleaning · reusable R model functions · parallel resampling and simulation · interactive Quarto dashboard.</p><p><a href="https://github.com/FuxinChai/Project-140.777-Statistical-Programming-Paradigms-and-Workflows/tree/9ab05a7">Repository and methods</a> · <a href="dashboard-source.zip" download>Download Quarto source</a></p></section>
+</div>
+<script src="data.js"></script>
+<script src="app.js" defer></script>
+```
