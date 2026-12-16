@@ -14,11 +14,13 @@ The two larger cohorts have similar observed proportions, while the small cohort
 
 | File | Purpose |
 | --- | --- |
-| `bayesian_model.qmd` | Part 2 model introduction and Part 3: forest plot, posterior density selector, shared Beta distribution explorer |
+| `bayesian_model.qmd` | Part 2 model introduction and Part 3: forest plot, posterior density selector, linked shared Beta and conditional posterior explorers |
 | `R/bayesian_models.R` | Original reusable model functions plus real-data selection, export and plotting helpers |
 | `data/cancer_summary_all.csv` | Input from Fuxin's updated data collection module |
+| `data/bayesian_results.csv` | Nine rows: three cancers by three models |
+| `data/bayesian_posterior_draws.csv` | 4,000 posterior draws per cancer and model |
 
-The old seven-cancer counts file is not used by the new demonstration. The optional prior-sensitivity CSV is retired from the current design. The hyperparameter sliders illustrate the conditional shared Beta distribution rather than a sensitivity refit.
+The old seven-cancer counts file is not used by the new demonstration. The optional prior-sensitivity CSV is retired from the current design. The hyperparameter sliders control the shared Beta distribution and the conditional posterior for the selected cancer.
 
 ## Function reference
 
@@ -73,7 +75,7 @@ This deterministic numerical integration is not MCMC. It accounts for hyperparam
 | `plot_pooling_forest(results)` | Model-summary data frame with interval endpoints | ggplot object comparing posterior means and 95% credible intervals; Figure 2. |
 | `plot_posterior_density(draws, selected_cancer)` | Posterior draws and a cancer label | ggplot density curves for the three models in the selected cancer; Figure 3. Changing the cancer filters draws without refitting. |
 | `shared_beta_density(mu, kappa, points=501)` | Fixed shared-distribution mean and concentration | Data frame of probability-grid values `p` and their Beta densities, evaluated at interior points of (0,1). |
-| `plot_shared_beta(mu, kappa)` | Fixed shared-distribution mean and concentration | ggplot of `Beta(mu*kappa, (1-mu)*kappa)`; Figure 4. Slider values are illustrative and do not change the fitted real-data models. |
+| `plot_shared_beta(mu, kappa)` | Fixed shared-distribution mean and concentration | ggplot of `Beta(mu*kappa, (1-mu)*kappa)`; Figure 4A. Slider values are illustrative and do not change the fitted real-data models. |
 
 ### 5. Examples and output contract
 
@@ -139,7 +141,8 @@ The return columns remain cancer_type, n, y, observed, model, posterior_mean, po
 
 - Figure 2 uses `bayesian_results.csv` (posterior_mean, lower, upper); change_pp is the change from no pooling in percentage points.
 - Figure 3 uses `bayesian_posterior_draws.csv` (draw, cancer_type, model, p), or `plot_posterior_density()` for the selected cancer.
-- Figure 4 uses `plot_shared_beta(mu, kappa)`; the sliders do not alter the fitted real-data estimates.
+- Figure 4A displays the shared Beta distribution using `plot_shared_beta(mu, kappa)`.
+- Figure 4B uses the same sliders and a cancer selector. Its solid curve is the conditional Beta posterior with shapes `y + mu*kappa` and `n-y + (1-mu)*kappa`. Its fixed no-pooling (dashed) and complete-pooling (dot-dash) curves use the same posterior draws and model colors as Figure 3. Moving either slider updates only the conditional partial-pooling curve. The caption gives the observed proportion, conditional posterior mean and weight on the shared mean, `kappa/(n+kappa)`. Both panels run in the Shiny QMD using the existing model outputs.
 - The QMD is a standalone Shiny demonstration, not the final integrated dashboard. The plotting and modeling helpers can be sourced independently.
 
 Partial pooling changes the estimate most for Small Bowel Cancer. Its narrower credible interval does not establish improved accuracy; Part 4 evaluates accuracy and coverage against known truths.
