@@ -86,14 +86,9 @@ ggplot(combination_summary, aes(x = sd, y = range)) +
   )
 ```
 
-The standard deviation and range are strongly related across
-the cancer combinations. Since each combination contains three
-cancer types, the two measures provide similar information
-about between-group heterogeneity.
+The standard deviation and range are strongly related across the cancer combinations. Since each combination contains three cancer types, the two measures provide similar information about between-group heterogeneity.
 
-Therefore, we use SD as the primary measure of heterogeneity
-in the subsequent simulations.
-
+Therefore, we use SD as the primary measure of heterogeneity in the subsequent simulations.
 
 ## 3. Resampling Simulation
 
@@ -124,22 +119,16 @@ head(selected_combinations)
 
 ### 3.2 Simulation Design
 
-For each selected cancer combination, we use the observed mutation
-prevalence from the full dataset as the reference probability.
+For each selected cancer combination, we use the observed mutation prevalence from the full dataset as the reference probability.
 
-We randomly subsample 30 patients without replacement from each
-cancer type and fit three Bayesian pooling models: no pooling,
-complete pooling, and partial pooling.
+We randomly subsample 30 patients without replacement from each cancer type and fit three Bayesian pooling models: no pooling, complete pooling, and partial pooling.
 
-Model performance is evaluated using the mean squared error (MSE)
-between the posterior mean estimates and the reference probabilities.
-Each combination is evaluated over 100 repeated subsamples.
+Model performance is evaluated using the mean squared error (MSE) between the posterior mean estimates and the reference probabilities. Each combination is evaluated over 100 repeated subsamples.
 
 ```{r}
 subsample_size = 30
 n_repetitions = 100
 ```
-
 
 ```{r}
 # single simulation
@@ -220,17 +209,11 @@ run_combination <- function(combination,
 }
 ```
 
-A fixed subsample size of 30 is used for each cancer type to
-create a small-sample setting and control for the effect of
-sample size. This allows us to focus on the relationship
-between heterogeneity and model performance.
-
-
+A fixed subsample size of 30 is used for each cancer type to create a small-sample setting and control for the effect of sample size. This allows us to focus on the relationship between heterogeneity and model performance.
 
 ### 3.3 Sequential Simulation
 
-We first perform the resampling simulations sequentially to
-establish a baseline for computational performance.
+We first perform the resampling simulations sequentially to establish a baseline for computational performance.
 
 ```{r}
 #| eval: false
@@ -263,17 +246,11 @@ saveRDS(
 )
 ```
 
-
-
 ### 3.4 Parallel Simulation
 
-To reduce computational time, we distribute the simulations across
-five workers using parallel computing. Since simulations for
-different cancer combinations are independent, they can be
-executed concurrently.
+To reduce computational time, we distribute the simulations across five workers using parallel computing. Since simulations for different cancer combinations are independent, they can be executed concurrently.
 
-We use the same simulation settings and random seed as in the
-sequential approach to ensure a fair comparison.
+We use the same simulation settings and random seed as in the sequential approach to ensure a fair comparison.
 
 ```{r}
 #| eval: false
@@ -307,7 +284,6 @@ saveRDS(
 )
 ```
 
-
 ### 3.5 Computational Performance Comparison
 
 ```{r}
@@ -325,7 +301,6 @@ sequential_time <- sequential_output$runtime
 simulation_results <- parallel_output$results
 parallel_time <- parallel_output$runtime
 ```
-
 
 ```{r}
 runtime_comparison <- tibble(
@@ -350,30 +325,19 @@ speedup
 all.equal(simulation_results_seq, simulation_results)
 ```
 
-The sequential approach required 439.53 seconds, while the
-parallel approach with five workers required only 78.02 seconds.
+The sequential approach required 439.53 seconds, while the parallel approach with five workers required only 78.02 seconds.
 
-Parallel computing achieved an observed speedup of 5.63 times,
-reducing the runtime by approximately 82.25%.
+Parallel computing achieved an observed speedup of 5.63 times, reducing the runtime by approximately 82.25%.
 
-The results from both approaches were numerically equivalent,
-confirming that parallelization improved computational efficiency
-without changing the statistical results.
-
-
+The results from both approaches were numerically equivalent, confirming that parallelization improved computational efficiency without changing the statistical results.
 
 ### 3.6 Export Simulation Results
 
-We save both the complete simulation results and a summarized
-dataset.
+We save both the complete simulation results and a summarized dataset.
 
-The complete dataset retains the posterior mean estimates and
-squared errors from every repetition, while the summarized
-dataset contains the mean estimates, standard deviations,
-empirical intervals, and bias for each cancer type and model.
+The complete dataset retains the posterior mean estimates and squared errors from every repetition, while the summarized dataset contains the mean estimates, standard deviations, empirical intervals, and bias for each cancer type and model.
 
-These two datasets support the subsequent visualization functions
-without requiring additional model fitting.
+These two datasets support the subsequent visualization functions without requiring additional model fitting.
 
 ```{r}
 write.csv(
@@ -405,18 +369,13 @@ write.csv(
 )
 ```
 
-
 ## 4. Visualization Functions
 
-We reload the saved simulation results and develop two reusable
-visualization functions for the interactive dashboard.
+We reload the saved simulation results and develop two reusable visualization functions for the interactive dashboard.
 
-The first function displays cancer-specific estimation results
-for a selected level of heterogeneity, while the second function
-shows overall model performance across the full heterogeneity range.
+The first function displays cancer-specific estimation results for a selected level of heterogeneity, while the second function shows overall model performance across the full heterogeneity range.
 
-Both functions accept a selected SD value as an input, allowing
-them to be controlled by a shared slider in the dashboard.
+Both functions accept a selected SD value as an input, allowing them to be controlled by a shared slider in the dashboard.
 
 ```{r}
 simulation_results <- read.csv(
@@ -433,17 +392,11 @@ head(simulation_result_summary)
 
 ### 4.1 Combination-Specific Model Comparison
 
-For a selected level of heterogeneity, we compare the estimation
-results of the three pooling models for the corresponding cancer
-combination.
+For a selected level of heterogeneity, we compare the estimation results of the three pooling models for the corresponding cancer combination.
 
-The colored points represent the average posterior mean estimates
-across 100 repetitions, and the horizontal bars represent the 95%
-empirical intervals. Black diamonds indicate the reference mutation
-prevalence from the full dataset.
+The colored points represent the average posterior mean estimates across 100 repetitions, and the horizontal bars represent the 95% empirical intervals. Black diamonds indicate the reference mutation prevalence from the full dataset.
 
-This visualization illustrates the bias–variance trade-off among
-the three pooling models.
+This visualization illustrates the bias–variance trade-off among the three pooling models.
 
 ```{r}
 plot_combination_performance <- function(data, selected_sd) {
@@ -563,18 +516,15 @@ plot_combination_performance <- function(data, selected_sd) {
 }
 ```
 
-
 ### 4.2 Overall Model Performance across Heterogeneity
 
-We compare the mean squared error (MSE) of the three pooling models
-across different levels of between-group heterogeneity.
+We compare the mean squared error (MSE) of the three pooling models across different levels of between-group heterogeneity.
 
-Each point represents the average MSE across 100 repetitions for
-a specific cancer combination. LOESS curves illustrate the overall
-performance trends.
+Each point represents the average MSE across 100 repetitions for a specific cancer combination. LOESS curves illustrate the overall performance trends.
 
-A vertical dashed line indicates the heterogeneity level of the
-cancer combination displayed in the previous plot.
+A vertical dashed line indicates the heterogeneity level of the cancer combination displayed in the previous plot.
+
+Because the MSE of complete pooling increases substantially with heterogeneity, we use a logarithmic y-axis to make the differences between no pooling and partial pooling more visible while retaining the full range of MSE values.
 
 ```{r}
 plot_overall_performance <- function(data, selected_sd) {
@@ -626,6 +576,7 @@ plot_overall_performance <- function(data, selected_sd) {
         "Partial pooling"
       )
     ) +
+    scale_y_log10() +
     labs(
       title = "Model Performance across Heterogeneity",
       subtitle = paste0(
@@ -633,7 +584,7 @@ plot_overall_performance <- function(data, selected_sd) {
         round(closest_sd, 4)
       ),
       x = "Between-Group Heterogeneity (SD)",
-      y = "Mean Squared Error",
+      y = "Mean Squared Error (log scale)",
       color = "Model"
     ) +
     theme_minimal(base_size = 12) +
@@ -645,6 +596,11 @@ plot_overall_performance <- function(data, selected_sd) {
 }
 ```
 
+### 4.3 Illustrative Examples
+
+#### Low Heterogeneity (SD ≈ 0.02)
+
+When mutation prevalences are similar across cancer types, complete pooling can reduce estimation variability without introducing substantial bias.
 ```{r}
 selected_sd <- 0.02
 
@@ -658,6 +614,28 @@ plot_overall_performance(
   selected_sd
 )
 ```
+
+#### Intermediate Heterogeneity (SD ≈ 0.10)
+
+Although a between-group SD of 0.0986 may appear relatively small, the reference mutation prevalences differ by approximately 19 percentage points between the highest and lowest cancer types. At this level of heterogeneity, partial pooling shows a lower MSE trend than the other two models, illustrating the benefits of balancing bias and variance when differences exist across cancer types.
+
+```{r}
+selected_sd <- 0.1
+
+plot_combination_performance(
+  simulation_result_summary,
+  selected_sd
+)
+
+plot_overall_performance(
+  simulation_results,
+  selected_sd
+)
+```
+
+#### High Heterogeneity (SD ≈ 0.35)
+
+When mutation prevalences differ substantially across cancer types, no pooling becomes more favorable because the bias introduced by pooling may outweigh its benefits in reducing variance.
 
 ```{r}
 selected_sd <- 0.35
@@ -673,7 +651,7 @@ plot_overall_performance(
 )
 ```
 
-### 4.3 Export Visualization Functions
+### 4.4 Export Visualization Functions
 
 ```{r}
 writeLines(
@@ -690,4 +668,3 @@ dump(
   append = TRUE
 )
 ```
-
