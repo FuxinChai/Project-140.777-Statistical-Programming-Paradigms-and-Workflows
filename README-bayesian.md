@@ -17,8 +17,6 @@ The two larger cohorts have similar observed proportions, while the small cohort
 | `bayesian_model.qmd` | Part 2 model introduction and Part 3: forest plot, posterior density selector, shared Beta distribution explorer |
 | `R/bayesian_models.R` | Original reusable model functions plus real-data selection, export and plotting helpers |
 | `data/cancer_summary_all.csv` | Input from Fuxin's updated data collection module |
-| `data/bayesian_results.csv` | Nine rows: three cancers by three models |
-| `data/bayesian_posterior_draws.csv` | 4,000 posterior draws per cancer and model |
 
 The old seven-cancer counts file is not used by the new demonstration. The optional prior-sensitivity CSV is retired from the current design. The hyperparameter sliders illustrate the conditional shared Beta distribution rather than a sensitivity refit.
 
