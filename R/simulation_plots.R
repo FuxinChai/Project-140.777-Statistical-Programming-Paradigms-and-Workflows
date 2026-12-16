@@ -165,6 +165,7 @@ function(data, selected_sd) {
         "Partial pooling"
       )
     ) +
+    scale_y_log10() +
     labs(
       title = "Model Performance across Heterogeneity",
       subtitle = paste0(
@@ -172,7 +173,7 @@ function(data, selected_sd) {
         round(closest_sd, 4)
       ),
       x = "Between-Group Heterogeneity (SD)",
-      y = "Mean Squared Error",
+      y = "Mean Squared Error (log scale)",
       color = "Model"
     ) +
     theme_minimal(base_size = 12) +
