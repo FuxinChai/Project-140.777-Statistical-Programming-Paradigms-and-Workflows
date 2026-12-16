@@ -94,7 +94,7 @@ reproducible Quarto documents.
 
 | File or Directory | Description |
 |---|---|
-| [data_collection_new.qmd](data_collection_new.qmd) | Data retrieval, cleaning, and exploratory analysis |
+| [data_collection.qmd](data_collection.qmd) | Data retrieval, cleaning, and exploratory analysis |
 | [bayesian_model.qmd](bayesian_model.qmd) | Bayesian model introduction and interactive real-data analysis |
 | [simulation_analysis.qmd](simulation_analysis.qmd) | Resampling study and computational performance comparison |
 | [R/bayesian_models.R](R/bayesian_models.R) | Reusable Bayesian estimation functions |
@@ -128,7 +128,7 @@ Run the following commands from the repository root.
 **Data collection and preprocessing**
 
 ```bash
-quarto render data_collection_new.qmd
+quarto render data_collection.qmd
 ```
 
 This step is optional when using the cleaned datasets
@@ -139,6 +139,32 @@ included in the repository.
 ```bash
 quarto serve bayesian_model.qmd
 ```
+
+### Deploying the interactive dashboard to GitHub Pages
+
+The Shiny dashboard can also run entirely in the browser through Shinylive,
+so GitHub Pages does not need an R/Shiny server. The exported app uses the
+posterior and simulation results already saved in `data/`.
+
+Install Shinylive and the dashboard's plotting packages, then export locally:
+
+```r
+install.packages(c("shinylive", "plotly"))
+```
+
+```bash
+Rscript scripts/build-shinylive.R site
+```
+
+The generated site can be previewed with
+`httpuv::runStaticServer("site")`. A GitHub Actions workflow deploys it whenever
+changes are pushed to `main`. In the repository settings, set **Settings >
+Pages > Build and deployment > Source** to **GitHub Actions**. The first
+deployment is available from the **Actions** tab after the workflow succeeds.
+
+The browser runs the saved analysis outputs; it does not rerun the model-fitting
+or simulation pipeline. On first load, Shinylive downloads the WebAssembly
+build of Plotly and its dependencies from the webR package repository.
 
 **Simulation analysis**
 
