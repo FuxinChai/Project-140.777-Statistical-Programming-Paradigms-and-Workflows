@@ -12,21 +12,24 @@ execute:
 
 ```{r}
 #| context: setup
+if (grepl("emscripten", R.version$platform, ignore.case = TRUE)) {
+  webr::install("plotly")
+}
 library(shiny)
 
 project_path <- function(path) {
   if (file.exists(path)) return(path)
   file.path("..", path)
 }
-source(project_path("R/bayesian_models.R"))
 source(project_path("R/prevalence_plot.R"))
 source(project_path("R/simulation_plots.R"))
 cohort_height <- 1800
 cohort <- read.csv(project_path("data/cancer_summary_all.csv"))
 cohort$rate <- cohort$prevalence
-demo <- fit_real_demo(cohort)
-original <- demo$results
-draws <- demo$posterior_draws
+demo_cancers <- c("Colorectal Cancer", "Esophagogastric Cancer", "Small Bowel Cancer")
+demo_data <- cohort[match(demo_cancers, cohort$cancer_type), ]
+original <- read.csv(project_path("data/bayesian_results.csv"))
+draws <- read.csv(project_path("data/bayesian_posterior_draws.csv"))
 runs <- read.csv(project_path("data/simulation_results.csv"))
 groups <- c("cancer_1", "cancer_2", "cancer_3")
 group_fields <- c("sd", groups)
@@ -42,7 +45,8 @@ estimates$id <- match(combination_key(estimates), combination_key(combinations))
 stopifnot(!anyNA(estimates$id), all(table(estimates$id) == 9L))
 models <- c("No pooling", "Complete pooling", "Partial pooling")
 palette <- setNames(c("#385c91", "#a44d24", "#08776a"), models)
-stopifnot(nrow(combinations) == 100L, nrow(metrics) == 300L)
+stopifnot(nrow(combinations) == 100L, nrow(metrics) == 300L,
+          nrow(demo_data) == 3L, nrow(original) == 9L)
 
 simulation_colors <- c("Complete pooling" = "#D55E00", "No pooling" = "#009E73", "Partial pooling" = "#0072B2")
 panel <- function(...) div(class = "panel", ...)
@@ -195,7 +199,7 @@ details p { margin-top: 8px; }
           div(class = "borrow-controls",
             sliderInput("mu", "μ · Shared mean", .05, .95, .5, step = .01, width = "100%"),
             sliderInput("kappa", "κ · Concentration", 2, 100, 20, step = 1, width = "100%"),
-            selectInput("conditional_cancer", "Cancer type", choices = demo$data$cancer_type,
+            selectInput("conditional_cancer", "Cancer type", choices = demo_data$cancer_type,
                         selected = "Small Bowel Cancer", width = "100%")
           ),
           key(),
@@ -296,7 +300,7 @@ server <- function(input, output, session) {
   })
   conditional_fit <- reactive({
     cancer <- req(input$conditional_cancer)
-    row <- demo$data[demo$data$cancer_type == cancer, ]
+    row <- demo_data[demo_data$cancer_type == cancer, ]
     mu <- input$mu
     kappa <- input$kappa
     list(cancer = cancer, observed = row$y / row$n,
