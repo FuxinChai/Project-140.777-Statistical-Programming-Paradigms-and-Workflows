@@ -19,6 +19,9 @@ project_path <- function(path) {
   file.path("..", path)
 }
 source(project_path("R/bayesian_models.R"))
+source(project_path("R/prevalence_plot.R"))
+source(project_path("R/simulation_plots.R"))
+cohort_height <- 1800
 cohort <- read.csv(project_path("data/cancer_summary_all.csv"))
 cohort$rate <- cohort$prevalence
 demo <- fit_real_demo(cohort)
@@ -41,10 +44,11 @@ models <- c("No pooling", "Complete pooling", "Partial pooling")
 palette <- setNames(c("#385c91", "#a44d24", "#08776a"), models)
 stopifnot(nrow(combinations) == 100L, nrow(metrics) == 300L)
 
+simulation_colors <- c("Complete pooling" = "#D55E00", "No pooling" = "#009E73", "Partial pooling" = "#0072B2")
 panel <- function(...) div(class = "panel", ...)
-key <- function(truth = FALSE) {
+key <- function(truth = FALSE, colors = palette) {
   div(class = "chart-key",
-      lapply(models, function(m) span(style = paste0("color:", palette[[m]]), paste("●", m))),
+      lapply(models, function(m) span(style = paste0("color:", colors[[m]]), paste("●", m))),
       if (truth) span("◇ Full-cohort reference"))
 }
 wide_plot <- function(id, height) div(class = "plot-wide", plotOutput(id, height = height))
@@ -83,7 +87,6 @@ summary { cursor: pointer; color: #1a4e60; font-weight: 650; }
 details p { margin-top: 8px; }
 .shiny-plot-output { overflow: hidden; }
 #draw_caption { font-size: 13px; color: #465e72; margin-bottom: 7px; }
-#takeaway { color: #17584e; }
 @media (max-width: 1100px) { .charts { grid-template-columns: 1fr; gap: 0; } }
 @media (max-width: 767px) {
   .layout { padding: 18px 11px; }
@@ -96,6 +99,12 @@ details p { margin-top: 8px; }
   .layout { padding-right: 16px; padding-left: 16px; }
 }
 .layout { max-width: 1240px; }
+/* Wide desktop layout - remove this media rule to restore the original widths. */
+@media (min-width: 1100px) {
+  .layout { max-width: 1460px; }
+  .layout > .row > .col-sm-3 { width: 255px; }
+  .layout > .row > .col-sm-9 { width: calc(100% - 255px); }
+}
 .panel { box-shadow: 0 3px 12px #1032460a; }
 .panel .table { margin-bottom: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px; }
@@ -119,6 +128,17 @@ details p { margin-top: 8px; }
   .borrow-plots .shiny-plot-output { height: 205px !important; }
 }
 .plot-scroll { max-height: 590px; overflow: auto; }
+#cohort { min-width: 610px; }
+.experiment { container-type: inline-size; }
+.experiment .shiny-input-container { width: 100%; }
+.comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.comparison > div, .experiment .form-grid > div { min-width: 0; overflow-x: auto; }
+.comparison > div { display: grid; grid-template-rows: auto 1fr auto; }
+.comparison h3 { font-size: 17px; font-weight: 700; color: #1a4e60; margin: 12px 0 6px; }
+.comparison .shiny-plot-output { min-width: 350px; }
+@container (max-width: 740px) {
+  .comparison, .experiment .form-grid { grid-template-columns: 1fr; gap: 6px; }
+}
 .plot-wide { overflow-x: auto; }
 .chart-key { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0; font-size: 13px; font-weight: 650; }
 .challenge { margin: 12px 0; padding: 12px; background: #f0f7f6; border-radius: 8px; }
@@ -136,11 +156,15 @@ details p { margin-top: 8px; }
   div(class = "layout",
     navlistPanel(id = "section", widths = c(3, 9), well = FALSE, selected = "simulation",
       tabPanel("1. Data collection", value = "data",
-        panel(h2("Mutation proportions across cancer types"),
-          p(sprintf("The cBioPortal MSK-IMPACT cohort data committed to the project contains %d cancer types after cleaning. Each point shows the share of patients with a reported TP53 mutation. Teal highlights the three cancer types in the final report.", nrow(cohort))),
-          p("Cancer types are ordered from largest to smallest patient cohort. The real-data tab shows the fits described in the final report."),
-          div(class = "scenario", "Compare two cancer types. How far apart are their observed rates?"),
-          div(class = "plot-scroll", wide_plot("cohort", "1260px")),
+        panel(h2("How common are TP53 mutations across cancer types?"),
+          p(sprintf("We used the cBioPortal API to retrieve MSK-IMPACT sequencing data for %s patients across %d cancer types after cleaning. Each dot shows the percentage of patients with at least one reported TP53 mutation in that cancer type.",
+                    format(sum(cohort$n), big.mark = ",", trim = TRUE), nrow(cohort))),
+          p("Larger circles represent larger cohorts. Hover over a circle to see patient counts and prevalence. Teal marks the three cancer types compared in Real data."),
+          div(class = "scenario",
+            "We chose three digestive system cancers to illustrate partial pooling. The colorectal and esophagogastric cancer cohorts are relatively large and have similar observed TP53 mutation rates. The small bowel cancer cohort is much smaller and has a lower rate. This lets us see how much the smaller cohort's estimate shifts when it borrows information from the other two."),
+          div(class = "plot-scroll", plotly::plotlyOutput("cohort", height = paste0(cohort_height, "px"))),
+          tags$details(tags$summary("How we counted patients"),
+            p("We excluded patients linked to multiple cancer types. We counted each remaining patient once, even if several samples had a reported mutation. These percentages describe the sequenced cohort and may differ from prevalence in the wider patient population.")),
           tags$details(tags$summary("View patient counts and observed rates"), tableOutput("cohort_counts")),
           tags$a(href = "https://www.cbioportal.org/study/summary?id=msk_impact_2017", "View the source study")
         )),
@@ -185,37 +209,29 @@ details p { margin-top: 8px; }
             p("The dashed line in the Beta plot marks μ. In the posterior plot, the solid curve uses the current μ and κ. The dashed curves show the fixed no-pooling and complete-pooling fits."))
         ))),
       tabPanel("4. Subsampling experiment", value = "simulation",
-        panel(h2("Does sharing help when cancer types differ?"),
-          p("Each dot summarizes 100 rounds of sampling. In every round, 30 patients are sampled without replacement within each of three cancer types. All three models use the same patients in that round."),
-          div(class = "scenario", "Predict which model will have the lowest error on the left and on the right. Then click a point to inspect its combination."),
-          radioButtons("metric", "Error scale",
-                       c("Mean squared error (MSE)" = "mse", "Root mean squared error (RMSE, pp)" = "rmse"),
-                       inline = TRUE),
-          key(), plotOutput("trend", height = "360px", click = "point_click"),
-          p("Horizontal position is the standard deviation of the three full-cohort rates. The curves summarize the pattern across combinations. The highlighted points identify the selected combination."),
-          sliderInput("combo", "Combination ordered by heterogeneity", 1L, nrow(combinations), 1L),
-          actionButton("see_example", "Show the ovarian, renal and stromal tumor example"),
-          div(class = "scenario", textOutput("span"))
-        ),
-        panel(h2("Inspect the selected combination"),
-          div(class = "form-grid",
-            tableOutput("references"),
-            tableOutput("performance")
+        panel(div(class = "experiment",
+          h2("When does pooling reduce estimation error?"),
+          p("Each combination includes three cancer types. In each of 100 rounds, we sampled 30 patients per type without replacement and fit all three models to the same patients. We used each cancer type's full-cohort prevalence as its reference."),
+          sliderInput("target_sd", "Choose the SD of the three reference rates",
+                      min = round(min(combinations$sd), 4), max = round(max(combinations$sd), 4),
+                      value = round(min(combinations$sd), 4), step = 0.0001, width = "100%"),
+          div(class = "scenario", textOutput("span")),
+          div(class = "comparison",
+            div(h3("Selected combination"),
+                p("Dots average the 100 posterior means. Bars span the middle 95% of those estimates. Black diamonds show the reference rates."),
+                plotOutput("empirical", height = "340px")),
+            div(h3("All combinations"),
+                p("Lower MSE means estimates were closer to the reference rates. The dashed line marks your selection. Click a point to select another combination."),
+                plotOutput("trend", height = "340px", click = "point_click"))
           ),
-          tags$details(tags$summary("How model performance is calculated"),
-            p("In each round, subtract the full-cohort rate from each fitted cancer-specific rate, square the three differences, and average them. The repository reports the mean of these errors over 100 rounds. RMSE is its square root expressed in percentage points. Smaller values mean estimates were closer to the cohort reference rates.")),
-          h2("Estimation results for the selected cancer combination"),
-          p("Dots show the mean posterior estimate across 100 subsamples. Bars span the middle 95% of the saved estimates. Black diamonds mark full-cohort reference rates."),
-          key(TRUE), wide_plot("empirical", "310px"),
-          h2("Inspect a saved repetition"),
+          div(class = "form-grid", tableOutput("references"), tableOutput("performance")),
+          tags$details(tags$summary("How to read SD and MSE"),
+            p("SD measures how much the three reference rates differ, on a scale where 0.10 represents 10 percentage points. For each model, we averaged the squared differences between estimates and reference rates across all three cancer types and 100 rounds. The curves show the trend in MSE on a logarithmic axis."))
+        )),
+        panel(h2("Inspect a saved repetition"),
           p("The dots show estimates saved by the group's experiment. The diamonds show each cancer type's full-cohort reference rate."),
           sliderInput("repetition", "Saved repetition", min(runs$repetition), max(runs$repetition), 1L, step = 1L),
-          key(TRUE), wide_plot("simulation", "245px"), tableOutput("saved_estimates")
-        )),
-      tabPanel("5. Conclusion", value = "conclusion",
-        panel(h2("When did borrowing help?"),
-          textOutput("conclusion"),
-          p("The cancer combinations differ in their baseline rates and in which cancer types they contain. All samples have 30 patients per cancer type. Full-cohort rates serve as the benchmark for this experiment.")
+          key(TRUE, simulation_colors), wide_plot("simulation", "245px"), tableOutput("saved_estimates")
         ))
 
     )
@@ -225,33 +241,30 @@ canvas <- function(mar) {
   par(mar = mar, family = "sans", las = 1, bty = "n", col.axis = "#394f64",
       col.lab = "#394f64")
 }
-forest <- function(d, truth = FALSE) {
+forest <- function(d, truth = FALSE, colors = palette, ticks = NULL) {
   groups <- unique(d$cancer_type)
   canvas(c(4, 15, 1, 1))
   ypos <- length(groups) + 1L - match(d$cancer_type, groups)
   offset <- c(.22, 0, -.22)[match(d$model, models)]
   x <- 100 * c(d$lower, d$upper, if (truth) d$truth)
-  plot(NA, xlim = range(x) + c(-3, 3), ylim = c(.45, length(groups) + .6),
+  limits <- if (is.null(ticks)) range(x) + c(-3, 3) else range(ticks)
+  plot(NA, xlim = limits, ylim = c(.45, length(groups) + .6),
        axes = FALSE, xlab = "Mutation rate (%)", ylab = "")
-  abline(v = axTicks(1), col = "#e4ecee")
-  segments(100*d$lower, ypos+offset, 100*d$upper, ypos+offset, col = palette[d$model], lwd = 2)
-  points(100*d$posterior_mean, ypos+offset, col = palette[d$model], pch = 19)
+  if (is.null(ticks)) ticks <- axTicks(1)
+  abline(v = ticks, col = "#e4ecee")
+  segments(100*d$lower, ypos+offset, 100*d$upper, ypos+offset, col = colors[d$model], lwd = 2)
+  points(100*d$posterior_mean, ypos+offset, col = colors[d$model], pch = 19)
   if (truth) {
     points(100*d$truth, ypos+offset, pch = 5, cex = 1.2, lwd = 1.7)
   }
-  axis(1); axis(2, at = rev(seq_along(groups)), labels = groups, tick = FALSE, cex.axis = .85)
+  axis(1, at = ticks, labels = if (truth) paste0(ticks, "%") else ticks)
+  axis(2, at = rev(seq_along(groups)), labels = groups, tick = FALSE, cex.axis = .85)
 }
 server <- function(input, output, session) {
   observeEvent(input$try_beta, updateNavlistPanel(session, "section", selected = "real"))
-  output$cohort <- renderPlot({
-    d <- cohort[order(cohort$n, cohort$cancer_type), ]
-    canvas(c(4, 22, 1, 1))
-    plot(NA, xlim = c(0, 100), ylim = c(.4, nrow(d) + .6), axes = FALSE,
-         xlab = "Observed TP53 mutation rate (%)", ylab = "")
-    abline(v = seq(0, 100, 20), col = "#e4ecee")
-    points(100*d$rate, seq_len(nrow(d)), pch = 19,
-           col = ifelse(d$cancer_type %in% original$cancer_type, "#08776a", "#8295a0"))
-    axis(1); axis(2, at = seq_len(nrow(d)), labels = paste0(d$cancer_type, " (n = ", format(d$n, trim = TRUE, big.mark = ","), ")"), tick = FALSE, cex.axis = .70)
+  output$cohort <- plotly::renderPlotly({
+    plot_mutation_prevalence(cohort, selected_types = unique(original$cancer_type),
+                             show_title = FALSE, height = cohort_height)
   })
   output$cohort_counts <- renderTable({
     d <- cohort[order(-cohort$n, cohort$cancer_type), ]
@@ -309,70 +322,35 @@ server <- function(input, output, session) {
     lines(100 * no_pooling$x, no_pooling$y, col = palette[[models[1]]], lty = 2, lwd = 2)
     lines(100 * complete$x, complete$y, col = palette[[models[2]]], lty = 4, lwd = 2)
   })
+  selected_id <- reactive(which.min(abs(combinations$sd - req(input$target_sd))))
   chosen <- reactive({
-    names <- unlist(combinations[input$combo, groups], use.names = FALSE)
+    names <- unlist(combinations[selected_id(), groups], use.names = FALSE)
     cohort[match(names, cohort$cancer_type), ]
   })
-  chart_data <- reactive({
-    x <- metrics
-    x$error <- if (input$metric == "rmse") 100 * sqrt(x$mean_MSE) else x$mean_MSE
-    x$heterogeneity <- 100 * x$sd
-    x
+  selected_sd <- reactive(combinations$sd[selected_id()])
+  # Keep the shared plotting functions intact and fit their legends below each plot.
+  compact_plot <- function(p) {
+    p + labs(title = NULL, subtitle = NULL, caption = NULL, color = NULL) +
+      guides(color = guide_legend(nrow = 1)) +
+      theme(legend.position = "bottom", legend.text = element_text(size = 8),
+            legend.key.width = grid::unit(12, "pt"), legend.spacing.x = grid::unit(2, "pt"),
+            axis.text = element_text(size = 9), axis.title = element_text(size = 10))
+  }
+  output$empirical <- renderPlot({
+    compact_plot(plot_combination_performance(estimates, selected_sd())) +
+      scale_y_discrete(labels = scales::label_wrap(17))
   })
   output$trend <- renderPlot({
-    x <- chart_data()
-    canvas(c(4.5, 5, 1, 1))
-    plot(x$heterogeneity, x$error, type = "n", ylim = c(0, max(x$error) * 1.07),
-         xlab = "Between-cancer heterogeneity (SD in percentage points)",
-         ylab = if (input$metric == "rmse") "RMSE (percentage points)" else "Mean squared error")
-    abline(h = axTicks(2), col = "#e4ecee")
-    abline(v = 100 * combinations$sd[input$combo], col = "#788995", lty = 2)
-    for (m in models) {
-      z <- x[x$model == m, ]
-      points(z$heterogeneity, z$error, pch = 19, cex = .75,
-             col = adjustcolor(palette[[m]], alpha.f = .35))
-      smooth <- predict(loess(error ~ heterogeneity, data = z))
-      order <- order(z$heterogeneity)
-      lines(z$heterogeneity[order], smooth[order], lwd = 2, col = palette[[m]])
-    }
-    selected <- x[x$id == input$combo, ]
-    points(selected$heterogeneity, selected$error, pch = 21, cex = 1.35,
-           bg = palette[selected$model], col = "white", lwd = 1.5)
+    compact_plot(plot_overall_performance(runs, selected_sd()))
   })
   observeEvent(input$point_click, {
-    point <- nearPoints(chart_data(), input$point_click, xvar = "heterogeneity",
-                        yvar = "error", threshold = 22, maxpoints = 1)
-    if (nrow(point)) updateSliderInput(session, "combo", value = point$id)
-  })
-  observeEvent(input$see_example, {
-    target <- c("Ovarian Cancer", "Renal Cell Carcinoma", "Gastrointestinal Stromal Tumor")
-    match_id <- which(apply(combinations[groups], 1, function(types) setequal(types, target)))
-    if (length(match_id)) updateSliderInput(session, "combo", value = unname(match_id[1]))
-  })
-  output$empirical <- renderPlot({
-    req(input$combo)
-    d <- estimates[estimates$id == input$combo, ]
-    refs <- unique(d[c("cancer_type", "p_ref")])
-    refs <- refs[order(refs$p_ref), ]
-    center <- match(d$cancer_type, refs$cancer_type)
-    offset <- c(0, .23, -.23)[match(d$model, models)]
-    position <- center + offset
-    canvas(c(4, 18, 1.5, 1))
-    plot(NA, xlim = c(0, 100), ylim = c(.5, 3.5), axes = FALSE,
-         xlab = "TP53 mutation prevalence (%)", ylab = "")
-    ticks <- seq(0, 100, 20)
-    abline(v = ticks, h = seq_len(nrow(refs)), col = "#e4ecee")
-    model_colors <- palette[d$model]
-    arrows(100*d$lower, position, 100*d$upper, position, angle = 90, code = 3,
-           length = .045, col = model_colors, lwd = 2)
-    points(100*d$mean_estimate, position, col = model_colors, pch = 19, cex = 1.2)
-    points(100*refs$p_ref, seq_len(nrow(refs)), pch = 18, col = "black", cex = 1.2)
-    axis(1, at = ticks, labels = paste0(ticks, "%"))
-    axis(2, at = seq_len(nrow(refs)), labels = refs$cancer_type, tick = FALSE, cex.axis = .78)
+    point <- nearPoints(metrics, input$point_click, xvar = "sd",
+                        yvar = "mean_MSE", threshold = 15, maxpoints = 1)
+    if (nrow(point)) updateSliderInput(session, "target_sd", value = round(point$sd, 4))
   })
   output$span <- renderText({
-    sprintf("Combination %d of %d · Between-cancer SD %.2f percentage points",
-            input$combo, nrow(combinations), 100 * combinations$sd[input$combo])
+    sprintf("Closest available SD = %.4f  |  %s", selected_sd(),
+            paste(chosen()$cancer_type, collapse = ", "))
   })
   output$references <- renderTable({
     x <- chosen()
@@ -380,13 +358,12 @@ server <- function(input, output, session) {
                "Reference rate" = sprintf("%.1f%%", 100*x$rate), check.names = FALSE)
   })
   output$performance <- renderTable({
-    x <- metrics[metrics$id == input$combo, ]
+    x <- metrics[metrics$id == selected_id(), ]
     x <- x[match(models, x$model), ]
-    data.frame(Model = x$model, MSE = sprintf("%.5f", x$mean_MSE),
-               "RMSE (pp)" = sprintf("%.2f", 100*sqrt(x$mean_MSE)), check.names = FALSE)
+    data.frame(Model = x$model, MSE = sprintf("%.5f", x$mean_MSE), check.names = FALSE)
   })
   example <- reactive({
-    runs[runs$id == input$combo & runs$repetition == input$repetition, ]
+    runs[runs$id == selected_id() & runs$repetition == input$repetition, ]
   })
   output$saved_estimates <- renderTable({
     d <- example()
@@ -398,15 +375,7 @@ server <- function(input, output, session) {
     d <- example()
     d$lower <- d$upper <- d$posterior_mean
     d$truth <- d$p_ref
-    forest(d, truth = TRUE)
-  })
-  output$conclusion <- renderText({
-    cp <- subset(metrics, model == "Complete pooling")
-    cases <- cp[match(c(1L, nrow(combinations)), cp$id), ]
-    sprintf(paste("At the lowest heterogeneity, complete pooling's RMSE was %.1f percentage points.",
-                  "At the highest heterogeneity, its RMSE was %.1f percentage points.",
-                  "Use the chart to compare when partial pooling and no pooling have similar errors."),
-            100*sqrt(cases$mean_MSE[1]), 100*sqrt(cases$mean_MSE[2]))
+    forest(d, truth = TRUE, colors = simulation_colors, ticks = seq(0, 100, by = 20))
   })
 }
 ```
