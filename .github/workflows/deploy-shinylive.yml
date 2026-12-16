@@ -23,7 +23,7 @@ jobs:
         with:
           use-public-rspm: true
       - name: Install Shinylive
-        run: Rscript -e 'install.packages(c("shinylive", "plotly"))'
+        run: Rscript -e 'install.packages(c("shinylive", "shiny", "plotly"))'
       - name: Export dashboard
         run: Rscript scripts/build-shinylive.R site
       - uses: actions/upload-pages-artifact@v3
