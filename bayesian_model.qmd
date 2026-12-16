@@ -214,7 +214,7 @@ The curves describe uncertainty about the cancer-specific probability (or the co
 
 ## 3.2 Hyperparameter Explorer
 
-### Figure 4. Shared Beta Distribution
+### Figure 4A. Shared Beta Distribution
 
 Explore the conditional distribution $p_i\mid\mu,\kappa\sim\operatorname{Beta}(\mu\kappa,(1-\mu)\kappa)$.
 
@@ -227,6 +227,16 @@ fluidRow(
 )
 plotOutput("bp_shared_beta", height = "340px")
 textOutput("bp_beta_stats")
+```
+
+### Figure 4B. How much does this cancer borrow?
+
+Choose a cancer, then move μ and κ to see the solid partial-pooling curve shift and change width. The dashed no-pooling and dot-dash complete-pooling curves use the same posterior draws as Figure 3. Here the partial-pooling curve conditions on the selected μ and κ.
+
+```{r}
+selectInput("bp_conditional_cancer", "Cancer type for Figure 4B",
+            choices = demo$data$cancer_type, selected = "Small Bowel Cancer")
+plotOutput("bp_conditional_plot", height = "360px")
 ```
 
 Move $\mu$ to change the location of the shared distribution. At fixed $\mu$, increasing $\kappa$ reduces the variance and gives more weight to the shared distribution in the conditional posterior mean. This is why, other things equal, a more concentrated shared distribution leads to stronger shrinkage. In the full hierarchical fit, however, the amount of borrowing is inferred from the data through the joint hyperparameter posterior.
@@ -246,6 +256,35 @@ output$bp_posterior_density <- renderPlot({
 output$bp_shared_beta <- renderPlot({
   req(input$bp_mu, input$bp_kappa)
   plot_shared_beta(input$bp_mu, input$bp_kappa)
+})
+output$bp_conditional_plot <- renderPlot({
+  cancer <- req(input$bp_conditional_cancer)
+  mu <- req(input$bp_mu)
+  kappa <- req(input$bp_kappa)
+  counts <- subset(demo$data, cancer_type == cancer)
+  refs <- subset(demo$posterior_draws, cancer_type == cancer & model != "Partial pooling")
+  refs$model <- factor(refs$model, levels = pooling_model_order())
+  alpha <- counts$y + mu * kappa
+  beta <- counts$n - counts$y + (1 - mu) * kappa
+  p <- seq(0, 1, length.out = 1024)
+  conditional <- data.frame(p = p, density = dbeta(p, alpha, beta),
+                            model = "Partial pooling")
+  ggplot(mapping = aes(x = p, colour = model, linetype = model)) +
+    geom_density(data = refs, linewidth = 0.95, trim = FALSE) +
+    geom_line(data = conditional, aes(y = density), linewidth = 1.1) +
+    scale_colour_manual(NULL, values = pooling_model_colors(), limits = pooling_model_order()) +
+    scale_linetype_manual(NULL, values = c("No pooling" = "dashed",
+                                           "Complete pooling" = "dotdash",
+                                           "Partial pooling" = "solid"),
+                          limits = pooling_model_order()) +
+    scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, .2),
+                       labels = scales::label_percent(accuracy = 1)) +
+    labs(title = cancer, x = "Cancer-specific mutation probability", y = "Posterior density",
+         caption = sprintf("Observed %.1f%%   •   Conditional mean %.1f%%   •   Weight on shared mean %.1f%%",
+                           100 * counts$y / counts$n, 100 * alpha / (alpha + beta),
+                           100 * kappa / (counts$n + kappa))) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "top", panel.grid.minor = element_blank())
 })
 output$bp_beta_stats <- renderText({
   req(input$bp_mu, input$bp_kappa)
