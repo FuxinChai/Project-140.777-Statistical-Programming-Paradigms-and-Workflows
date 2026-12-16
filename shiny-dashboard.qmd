@@ -99,6 +99,25 @@ details p { margin-top: 8px; }
 .panel { box-shadow: 0 3px 12px #1032460a; }
 .panel .table { margin-bottom: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 18px; }
+.borrowing { container-type: inline-size; }
+.borrow-controls, .borrow-plots { display: grid; gap: 16px; }
+.borrow-controls { grid-template-columns: 1fr 1fr minmax(205px, .95fr); }
+.borrow-controls .shiny-input-container { width: 100%; min-width: 0; margin-bottom: 0; }
+.borrow-plots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.borrow-plots div { min-width: 0; }
+.borrow-plots h3 { margin: 4px 0; font-size: 17px; font-weight: 700; color: #1a4e60; }
+.borrow-plots .shiny-text-output { font-size: 14px; color: #17584e; margin-top: 6px; }
+.borrowing .chart-key { margin: 6px 0 10px; }
+@container (max-width: 655px) {
+  .borrow-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px;
+    position: sticky; top: 0; z-index: 5; background: white; padding: 6px 0; }
+  .borrow-controls .shiny-input-container:last-child { grid-column: 1 / -1; }
+  .borrow-controls .irs-grid { display: none; }
+  .borrow-controls .irs--shiny.irs-with-grid { height: 45px; }
+  .borrow-controls .selectize-control { margin-bottom: 0; }
+  .borrow-plots { grid-template-columns: minmax(0, 1fr); }
+  .borrow-plots .shiny-plot-output { height: 205px !important; }
+}
 .plot-scroll { max-height: 590px; overflow: auto; }
 .plot-wide { overflow-x: auto; }
 .chart-key { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0; font-size: 13px; font-weight: 650; }
@@ -146,21 +165,25 @@ details p { margin-top: 8px; }
                       selected = "Small Bowel Cancer"),
           plotOutput("density", height = "250px"), key()
         ),
-        panel(h2("How the shared Beta distribution works"),
-          p("Keep μ fixed and turn up κ. What happens to the spread? Then move μ and watch the center shift."),
-          div(class = "form-grid",
-            sliderInput("mu", "μ · average of the shared distribution", .05, .95, .5, step = .01),
-            sliderInput("kappa", "κ · concentration around the average", 2, 100, 20, step = 1)
+        panel(div(class = "borrowing",
+          h2("How much does each cancer type borrow?"),
+          p("Move μ to shift the shared mean or increase κ to concentrate rates around it. Both plots update together."),
+          div(class = "borrow-controls",
+            sliderInput("mu", "μ · Shared mean", .05, .95, .5, step = .01, width = "100%"),
+            sliderInput("kappa", "κ · Concentration", 2, 100, 20, step = 1, width = "100%"),
+            selectInput("conditional_cancer", "Cancer type", choices = demo$data$cancer_type,
+                        selected = "Small Bowel Cancer", width = "100%")
           ),
-          plotOutput("beta", height = "265px"),
-          textOutput("beta_note"),
-          h3("How much does this cancer borrow?"),
-          p("Select a cancer and move μ or κ. The solid curve uses the current slider values. The dashed curves show the fixed no-pooling and complete-pooling fits."),
-          selectInput("conditional_cancer", "Cancer type", choices = demo$data$cancer_type,
-                      selected = "Small Bowel Cancer"),
-          key(), plotOutput("conditional_plot", height = "290px"),
-          textOutput("conditional_note")
-        )),
+          key(),
+          div(class = "borrow-plots",
+            div(h3("Shared Beta distribution"),
+                plotOutput("beta", height = "245px"), textOutput("beta_note")),
+            div(h3("Cancer-specific posterior"),
+                plotOutput("conditional_plot", height = "245px"), textOutput("conditional_note"))
+          ),
+          tags$details(tags$summary("How to read the curves"),
+            p("The dashed line in the Beta plot marks μ. In the posterior plot, the solid curve uses the current μ and κ. The dashed curves show the fixed no-pooling and complete-pooling fits."))
+        ))),
       tabPanel("4. Subsampling experiment", value = "simulation",
         panel(h2("Does sharing help when cancer types differ?"),
           p("Each dot summarizes 100 rounds of sampling. In every round, 30 patients are sampled without replacement within each of three cancer types. All three models use the same patients in that round."),
@@ -256,7 +279,7 @@ server <- function(input, output, session) {
   })
   output$beta_note <- renderText({
     spread <- sqrt(input$mu*(1-input$mu)/(input$kappa+1))
-    sprintf("Shared mean %.0f%% · Standard deviation %.1f percentage points. These sliders illustrate the shared distribution used by partial pooling.", 100*input$mu, 100*spread)
+    sprintf("Shared mean %.0f%% · SD %.1f percentage points", 100*input$mu, 100*spread)
   })
   conditional_fit <- reactive({
     cancer <- req(input$conditional_cancer)
@@ -269,7 +292,7 @@ server <- function(input, output, session) {
   })
   output$conditional_note <- renderText({
     fit <- conditional_fit()
-    sprintf("Observed rate %.1f%% · Conditional posterior mean %.1f%% · Weight on shared mean %.1f%%",
+    sprintf("Observed %.1f%% · Posterior mean %.1f%% · Weight on shared mean %.1f%%",
             100 * fit$observed, 100 * fit$alpha / (fit$alpha + fit$beta), 100 * fit$weight)
   })
   output$conditional_plot <- renderPlot({
