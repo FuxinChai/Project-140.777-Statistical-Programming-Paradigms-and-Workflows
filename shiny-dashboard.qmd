@@ -178,7 +178,9 @@ details p { margin-top: 8px; }
           tags$details(tags$summary("How patients are counted"),
             p("Patients linked to more than one cancer type are excluded. Each remaining patient counts once, regardless of the number of samples. A reported TP53 mutation in any sample is enough to include that patient in the numerator. These percentages describe the sequenced cohort and may differ from prevalence in the wider patient population.")),
           tags$details(tags$summary("View patient counts and observed rates"), tableOutput("cohort_counts")),
-          tags$a(href = "https://www.cbioportal.org/study/summary?id=msk_impact_2017", "View the source study")
+          tags$a(href = "https://www.cbioportal.org/study/summary?id=msk_impact_2017",
+                 target = "_blank", rel = "noopener noreferrer",
+                 "View the source study")
         )),
       tabPanel("2. Three models", value = "models",
         panel(h2("Three ways to estimate a mutation rate"),
