@@ -1,4 +1,5 @@
-library(tidyverse)
+library(dplyr)
+library(ggplot2)
 pooling_colors <- c(
   "No pooling" = "#385c91",
   "Complete pooling" = "#a44d24",

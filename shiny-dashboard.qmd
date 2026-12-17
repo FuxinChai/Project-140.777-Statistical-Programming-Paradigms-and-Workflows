@@ -12,21 +12,24 @@ execute:
 
 ```{r}
 #| context: setup
+if (grepl("emscripten", R.version$platform, ignore.case = TRUE)) {
+  webr::install("plotly")
+}
 library(shiny)
 
 project_path <- function(path) {
   if (file.exists(path)) return(path)
   file.path("..", path)
 }
-source(project_path("R/bayesian_models.R"))
 source(project_path("R/prevalence_plot.R"))
 source(project_path("R/simulation_plots.R"))
 cohort_height <- 1800
 cohort <- read.csv(project_path("data/cancer_summary_all.csv"))
 cohort$rate <- cohort$prevalence
-demo <- fit_real_demo(cohort)
-original <- demo$results
-draws <- demo$posterior_draws
+demo_cancers <- c("Colorectal Cancer", "Esophagogastric Cancer", "Small Bowel Cancer")
+demo_data <- cohort[match(demo_cancers, cohort$cancer_type), ]
+original <- read.csv(project_path("data/bayesian_results.csv"))
+draws <- read.csv(project_path("data/bayesian_posterior_draws.csv"))
 runs <- read.csv(project_path("data/simulation_results.csv"))
 groups <- c("cancer_1", "cancer_2", "cancer_3")
 group_fields <- c("sd", groups)
@@ -44,7 +47,8 @@ palette <- pooling_colors
 models <- names(palette)
 bowel <- original[original$cancer_type == "Small Bowel Cancer", ]
 bowel_means <- setNames(100 * bowel$posterior_mean, bowel$model)
-stopifnot(nrow(combinations) == 100L, nrow(metrics) == 300L)
+stopifnot(nrow(combinations) == 100L, nrow(metrics) == 300L,
+          nrow(demo_data) == 3L, nrow(original) == 9L)
 
 panel <- function(...) div(class = "panel", ...)
 key <- function(truth = FALSE, colors = palette) {
@@ -165,9 +169,9 @@ details p { margin-top: 8px; }
             tags$strong("Why these three cancer types?"),
             tags$div(sprintf(
               "These three digestive system cancers provide a useful example for illustrating how sample size influences the effects of pooling. Colorectal cancer (n = %d) and esophagogastric cancer (n = %d) have similar observed TP53 mutation rates. Small bowel cancer (n = %d) has a lower observed rate and a much smaller sample.",
-              demo$data$n[match("Colorectal Cancer", demo$data$cancer_type)],
-              demo$data$n[match("Esophagogastric Cancer", demo$data$cancer_type)],
-              demo$data$n[match("Small Bowel Cancer", demo$data$cancer_type)]
+              demo_data$n[match("Colorectal Cancer", demo_data$cancer_type)],
+              demo_data$n[match("Esophagogastric Cancer", demo_data$cancer_type)],
+              demo_data$n[match("Small Bowel Cancer", demo_data$cancer_type)]
             ))
           ),
           div(class = "plot-scroll", plotly::plotlyOutput("cohort", height = paste0(cohort_height, "px"))),
@@ -207,7 +211,7 @@ details p { margin-top: 8px; }
           div(class = "borrow-controls",
             sliderInput("mu", "μ · Shared mean", .05, .95, .5, step = .01, width = "100%"),
             sliderInput("kappa", "κ · Concentration", 2, 100, 20, step = 1, width = "100%"),
-            selectInput("conditional_cancer", "Cancer type", choices = demo$data$cancer_type,
+            selectInput("conditional_cancer", "Cancer type", choices = demo_data$cancer_type,
                         selected = "Small Bowel Cancer", width = "100%")
           ),
           key(),
@@ -310,7 +314,7 @@ server <- function(input, output, session) {
   })
   conditional_fit <- reactive({
     cancer <- req(input$conditional_cancer)
-    row <- demo$data[demo$data$cancer_type == cancer, ]
+    row <- demo_data[demo_data$cancer_type == cancer, ]
     mu <- input$mu
     kappa <- input$kappa
     list(cancer = cancer, observed = row$y / row$n,

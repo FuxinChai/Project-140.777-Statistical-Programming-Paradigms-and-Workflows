@@ -633,7 +633,7 @@ plot_overall_performance(
 
 ```{r}
 writeLines(
-  "library(tidyverse)",
+  c("library(dplyr)", "library(ggplot2)"),
   con = "R/simulation_plots.R"
 )
 
