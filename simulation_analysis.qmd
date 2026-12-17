@@ -399,6 +399,12 @@ The colored points represent the average posterior mean estimates across 100 rep
 This visualization illustrates the bias–variance trade-off among the three pooling models.
 
 ```{r}
+pooling_colors <- c(
+  "No pooling" = "#385c91",
+  "Complete pooling" = "#a44d24",
+  "Partial pooling" = "#08776a"
+)
+
 plot_combination_performance <- function(data, selected_sd) {
 
   # Find the closest available SD
@@ -411,14 +417,8 @@ plot_combination_performance <- function(data, selected_sd) {
   plot_data <- data %>%
     filter(sd == closest_sd) %>%
     mutate(
-      model = factor(
-        model,
-        levels = c(
-          "Partial pooling",
-          "No pooling",
-          "Complete pooling"
-        )
-      )
+      # Horizontal dodging places the first factor level at the bottom.
+      model = factor(model, levels = rev(names(pooling_colors)))
     )
 
   # Order cancer types by reference prevalence
@@ -467,18 +467,7 @@ plot_combination_performance <- function(data, selected_sd) {
       shape = 18,
       size = 3.2
     ) +
-    scale_color_manual(
-      values = c(
-        "Complete pooling" = "#D55E00",
-        "No pooling" = "#009E73",
-        "Partial pooling" = "#0072B2"
-      ),
-      breaks = c(
-        "Complete pooling",
-        "No pooling",
-        "Partial pooling"
-      )
-    ) +
+    scale_color_manual(values = pooling_colors, breaks = names(pooling_colors)) +
     scale_x_continuous(
       limits = c(0, 1),
       breaks = seq(0, 1, by = 0.2),
@@ -564,18 +553,7 @@ plot_overall_performance <- function(data, selected_sd) {
       color = "black",
       linewidth = 0.8
     ) +
-    scale_color_manual(
-      values = c(
-        "Complete pooling" = "#D55E00",
-        "No pooling" = "#009E73",
-        "Partial pooling" = "#0072B2"
-      ),
-      breaks = c(
-        "Complete pooling",
-        "No pooling",
-        "Partial pooling"
-      )
-    ) +
+    scale_color_manual(values = pooling_colors, breaks = names(pooling_colors)) +
     scale_y_log10() +
     labs(
       title = "Model Performance across Heterogeneity",
@@ -655,12 +633,13 @@ plot_overall_performance(
 
 ```{r}
 writeLines(
-  "library(tidyverse)",
+  c("library(dplyr)", "library(ggplot2)"),
   con = "R/simulation_plots.R"
 )
 
 dump(
   c(
+    "pooling_colors",
     "plot_combination_performance",
     "plot_overall_performance"
   ),

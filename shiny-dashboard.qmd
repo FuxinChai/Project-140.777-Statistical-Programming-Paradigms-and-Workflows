@@ -43,12 +43,13 @@ metrics$sd <- combinations$sd[metrics$id]
 estimates <- read.csv(project_path("data/simulation_result_summary.csv"))
 estimates$id <- match(combination_key(estimates), combination_key(combinations))
 stopifnot(!anyNA(estimates$id), all(table(estimates$id) == 9L))
-models <- c("No pooling", "Complete pooling", "Partial pooling")
-palette <- setNames(c("#385c91", "#a44d24", "#08776a"), models)
+palette <- pooling_colors
+models <- names(palette)
+bowel <- original[original$cancer_type == "Small Bowel Cancer", ]
+bowel_means <- setNames(100 * bowel$posterior_mean, bowel$model)
 stopifnot(nrow(combinations) == 100L, nrow(metrics) == 300L,
           nrow(demo_data) == 3L, nrow(original) == 9L)
 
-simulation_colors <- c("Complete pooling" = "#D55E00", "No pooling" = "#009E73", "Partial pooling" = "#0072B2")
 panel <- function(...) div(class = "panel", ...)
 key <- function(truth = FALSE, colors = palette) {
   div(class = "chart-key",
@@ -158,17 +159,24 @@ details p { margin-top: 8px; }
       p("When does sharing data across cancer types improve an estimate?")
   )),
   div(class = "layout",
-    navlistPanel(id = "section", widths = c(3, 9), well = FALSE, selected = "simulation",
+    navlistPanel(id = "section", widths = c(3, 9), well = FALSE, selected = "data",
       tabPanel("1. Data collection", value = "data",
         panel(h2("How common are TP53 mutations across cancer types?"),
-          p(sprintf("We used the cBioPortal API to retrieve MSK-IMPACT sequencing data for %s patients across %d cancer types after cleaning. Each dot shows the percentage of patients with at least one reported TP53 mutation in that cancer type.",
+          p(sprintf("Explore TP53 mutation prevalence among %s patients across %d cancer types in the MSK-IMPACT cohort. The sequencing data come from the cBioPortal API.",
                     format(sum(cohort$n), big.mark = ",", trim = TRUE), nrow(cohort))),
-          p("Larger circles represent larger cohorts. Hover over a circle to see patient counts and prevalence. Teal marks the three cancer types compared in Real data."),
+          p("Each circle shows the percentage of patients with at least one reported TP53 mutation for a given cancer type. Larger circles represent more patients. Hover over a circle to see the patient counts and prevalence."),
           div(class = "scenario",
-            "We chose three digestive system cancers to illustrate partial pooling. The colorectal and esophagogastric cancer cohorts are relatively large and have similar observed TP53 mutation rates. The small bowel cancer cohort is much smaller and has a lower rate. This lets us see how much the smaller cohort's estimate shifts when it borrows information from the other two."),
+            tags$strong("Why these three cancer types?"),
+            tags$div(sprintf(
+              "These three digestive system cancers provide a useful example for illustrating how sample size influences the effects of pooling. Colorectal cancer (n = %d) and esophagogastric cancer (n = %d) have similar observed TP53 mutation rates. Small bowel cancer (n = %d) has a lower observed rate and a much smaller sample.",
+              demo_data$n[match("Colorectal Cancer", demo_data$cancer_type)],
+              demo_data$n[match("Esophagogastric Cancer", demo_data$cancer_type)],
+              demo_data$n[match("Small Bowel Cancer", demo_data$cancer_type)]
+            ))
+          ),
           div(class = "plot-scroll", plotly::plotlyOutput("cohort", height = paste0(cohort_height, "px"))),
-          tags$details(tags$summary("How we counted patients"),
-            p("We excluded patients linked to multiple cancer types. We counted each remaining patient once, even if several samples had a reported mutation. These percentages describe the sequenced cohort and may differ from prevalence in the wider patient population.")),
+          tags$details(tags$summary("How patients are counted"),
+            p("Patients linked to more than one cancer type are excluded. Each remaining patient counts once, regardless of the number of samples. A reported TP53 mutation in any sample is enough to include that patient in the numerator. These percentages describe the sequenced cohort and may differ from prevalence in the wider patient population.")),
           tags$details(tags$summary("View patient counts and observed rates"), tableOutput("cohort_counts")),
           tags$a(href = "https://www.cbioportal.org/study/summary?id=msk_impact_2017", "View the source study")
         )),
@@ -185,9 +193,13 @@ details p { margin-top: 8px; }
           actionButton("try_beta", "Explore the shared Beta distribution")
         )),
       tabPanel("3. Real data", value = "real",
-        panel(h2("Estimates for the three cancer types in the final report"),
+        panel(h2("How does pooling affect mutation rate estimates?"),
           p("Dots show the posterior means. Lines show the 95% credible intervals."),
           key(), wide_plot("original", "340px"),
+          div(class = "scenario", sprintf(
+            "For small bowel cancer, the posterior mean rises from %.1f%% with no pooling to %.1f%% with partial pooling. The estimates for the two larger cohorts change by less than one percentage point each.",
+            bowel_means[["No pooling"]], bowel_means[["Partial pooling"]]
+          )),
           h2("Compare the posterior distributions"),
           selectInput("cancer", "Cancer type", choices = unique(original$cancer_type),
                       selected = "Small Bowel Cancer"),
@@ -195,7 +207,7 @@ details p { margin-top: 8px; }
         ),
         panel(div(class = "borrowing",
           h2("How much does each cancer type borrow?"),
-          p("Move μ to shift the shared mean or increase κ to concentrate rates around it. Both plots update together."),
+          p("Move μ to shift the shared mean or increase κ to concentrate rates around it."),
           div(class = "borrow-controls",
             sliderInput("mu", "μ · Shared mean", .05, .95, .5, step = .01, width = "100%"),
             sliderInput("kappa", "κ · Concentration", 2, 100, 20, step = 1, width = "100%"),
@@ -215,8 +227,9 @@ details p { margin-top: 8px; }
       tabPanel("4. Subsampling experiment", value = "simulation",
         panel(div(class = "experiment",
           h2("When does pooling reduce estimation error?"),
-          p("Each combination includes three cancer types. In each of 100 rounds, we sampled 30 patients per type without replacement and fit all three models to the same patients. We used each cancer type's full-cohort prevalence as its reference."),
-          sliderInput("target_sd", "Choose the SD of the three reference rates",
+          p("Explore 100 combinations of three cancer types, each with at least 100 patients. The standard deviation (SD) of the three full-cohort TP53 mutation rates measures heterogeneity. A higher SD means the rates differ more."),
+          p(tags$strong("Per combination"), " · 100 rounds · 30 patients per cancer type per round · Same sample for all three models"),
+          sliderInput("target_sd", "Choose the level of heterogeneity (SD)",
                       min = round(min(combinations$sd), 4), max = round(max(combinations$sd), 4),
                       value = round(min(combinations$sd), 4), step = 0.0001, width = "100%"),
           div(class = "scenario", textOutput("span")),
@@ -224,18 +237,19 @@ details p { margin-top: 8px; }
             div(h3("Selected combination"),
                 p("Dots average the 100 posterior means. Bars span the middle 95% of those estimates. Black diamonds show the reference rates."),
                 plotOutput("empirical", height = "340px")),
-            div(h3("All combinations"),
+            div(h3("All 100 selected combinations"),
                 p("Lower MSE means estimates were closer to the reference rates. The dashed line marks your selection. Click a point to select another combination."),
                 plotOutput("trend", height = "340px", click = "point_click"))
           ),
           div(class = "form-grid", tableOutput("references"), tableOutput("performance")),
-          tags$details(tags$summary("How to read SD and MSE"),
-            p("SD measures how much the three reference rates differ, on a scale where 0.10 represents 10 percentage points. For each model, we averaged the squared differences between estimates and reference rates across all three cancer types and 100 rounds. The curves show the trend in MSE on a logarithmic axis."))
+          tags$details(tags$summary("How the combinations were selected and MSE was calculated"),
+            p("The 24 eligible cancer types yield 2,024 possible combinations of three. The 100 selected combinations are the closest matches to 100 evenly spaced SD targets across the observed range. An SD of 0.10 represents 10 percentage points."),
+            p("Each round draws 30 patients per cancer type without replacement. For each model, mean squared error (MSE) averages the squared differences between posterior means and full-cohort reference rates across all three cancer types and 100 rounds. The MSE axis uses a logarithmic scale."))
         )),
         panel(h2("Inspect a saved repetition"),
           p("The dots show estimates saved by the group's experiment. The diamonds show each cancer type's full-cohort reference rate."),
           sliderInput("repetition", "Saved repetition", min(runs$repetition), max(runs$repetition), 1L, step = 1L),
-          key(TRUE, simulation_colors), wide_plot("simulation", "245px"), tableOutput("saved_estimates")
+          key(TRUE), wide_plot("simulation", "245px"), tableOutput("saved_estimates")
         ))
 
     )
@@ -367,7 +381,8 @@ server <- function(input, output, session) {
     data.frame(Model = x$model, MSE = sprintf("%.5f", x$mean_MSE), check.names = FALSE)
   })
   example <- reactive({
-    runs[runs$id == selected_id() & runs$repetition == input$repetition, ]
+    d <- runs[runs$id == selected_id() & runs$repetition == input$repetition, ]
+    d[order(match(d$cancer_type, unique(d$cancer_type)), match(d$model, models)), ]
   })
   output$saved_estimates <- renderTable({
     d <- example()
@@ -379,7 +394,7 @@ server <- function(input, output, session) {
     d <- example()
     d$lower <- d$upper <- d$posterior_mean
     d$truth <- d$p_ref
-    forest(d, truth = TRUE, colors = simulation_colors, ticks = seq(0, 100, by = 20))
+    forest(d, truth = TRUE, ticks = seq(0, 100, by = 20))
   })
 }
 ```
