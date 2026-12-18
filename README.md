@@ -1,6 +1,6 @@
 # Bayesian Pooling Explorer
 
-**[Open the interactive dashboard](https://fuxinchai.github.io/Project-140.777-Statistical-Programming-Paradigms-and-Workflows/)** · [Final report (PDF)](final-report.pdf) · [Report source (Quarto)](final-report.qmd) · [Presentation slides](Merge-Conflicts-Presentation.pdf)
+**[Open the interactive dashboard](https://fuxinchai.github.io/Project-140.777-Statistical-Programming-Paradigms-and-Workflows/)** · [Final report (PDF)](final-report.pdf) · [Report source (Quarto)](final-report.qmd) · [Presentation slides](Merge%20Conflicts%20Presentation.pdf)
 
 BSPH 140.777 · Statistical Programming Paradigms and Workflows · Fall 2026  
 Johns Hopkins Bloomberg School of Public Health
