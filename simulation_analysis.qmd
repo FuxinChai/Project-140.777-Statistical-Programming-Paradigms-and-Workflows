@@ -574,11 +574,43 @@ plot_overall_performance <- function(data, selected_sd) {
 }
 ```
 
-### 4.3 Illustrative Examples
+### 4.3 Model Performance by Heterogeneity Level
+
+Based on the approximate intersections of the curves, we divided the observed SD range into three intervals. Within each interval, we counted how often each model achieved the lowest MSE among the three models.
+
+```{r}
+model_wins <- simulation_results %>%
+  group_by(cancer_1, cancer_2, cancer_3, sd, model) %>%
+  summarise(
+    mean_MSE = mean(squared_error),
+    .groups = "drop"
+  ) %>%
+  group_by(cancer_1, cancer_2, cancer_3, sd) %>%
+  slice_min(mean_MSE, with_ties = TRUE) %>%
+  ungroup() %>%
+  mutate(
+  SD_range = case_when(
+    sd < 0.05 ~ "SD < 0.05",
+    sd <= 0.14 ~ "0.05 <= SD <= 0.14",
+    TRUE ~ "SD > 0.14"
+    )
+  )
+
+win_summary <- model_wins %>%
+  count(SD_range, model, name = "wins") %>%
+  group_by(SD_range) %>%
+  mutate(total = sum(wins))
+
+win_summary
+```
+
+
+### 4.4 Illustrative Examples
 
 #### Low Heterogeneity (SD ≈ 0.02)
 
 When mutation prevalences are similar across cancer types, complete pooling can reduce estimation variability without introducing substantial bias.
+
 ```{r}
 selected_sd <- 0.02
 
@@ -629,7 +661,7 @@ plot_overall_performance(
 )
 ```
 
-### 4.4 Export Visualization Functions
+### 4.5 Export Visualization Functions
 
 ```{r}
 writeLines(
