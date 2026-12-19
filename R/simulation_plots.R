@@ -1,11 +1,8 @@
 library(dplyr)
 library(ggplot2)
-pooling_colors <- c(
-  "No pooling" = "#385c91",
-  "Complete pooling" = "#a44d24",
-  "Partial pooling" = "#08776a"
+pooling_colors <-
+c(`No pooling` = "#385c91", `Complete pooling` = "#a44d24", `Partial pooling` = "#08776a"
 )
-
 plot_combination_performance <-
 function(data, selected_sd) {
 
