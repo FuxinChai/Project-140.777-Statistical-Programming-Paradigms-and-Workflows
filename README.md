@@ -70,7 +70,7 @@ quarto render final-report.qmd
 
 This creates `final-report.pdf`. The report refits the real-data example, checks patient counts and posterior summaries, compares the saved sequential and parallel results, and recalculates the error summaries. It uses the included data without contacting cBioPortal or rerunning the 10,000 subsampling rounds.
 
-## Rebuild the analysis (optional)
+## Reproducing the Full Analysis
 
 The following steps write files in `data/` and regenerate plotting functions in `R/`. Use a separate working copy if you want to preserve the submitted results. In R, install the additional packages first.
 
@@ -106,4 +106,4 @@ We used the public [MSK-IMPACT Clinical Sequencing Cohort](https://www.cbioporta
 We thank Memorial Sloan Kettering Cancer Center and cBioPortal for making the data available. See [Zehir et al. (2017)](https://doi.org/10.1038/nm.4333) for the cohort, [Cerami et al. (2012)](https://doi.org/10.1158/2159-8290.CD-12-0095) for cBioPortal, and the [final report](final-report.pdf) for modeling references and individual contributions.
 
 **Generative AI disclosure**  
-We used OpenAI ChatGPT and Codex to revise the dashboard layout, prepare presentation materials, draft the report and README, and write code for figures and reproducibility checks. The reported estimates come from the project data and R analysis.
+We used ChatGPT and Codex to revise the dashboard layout, prepare presentation materials, draft the report and README, and write code for figures and reproducibility checks. 
