@@ -399,6 +399,12 @@ The colored points represent the average posterior mean estimates across 100 rep
 This visualization illustrates the bias–variance trade-off among the three pooling models.
 
 ```{r}
+pooling_colors <- c(
+  "No pooling" = "#385c91",
+  "Complete pooling" = "#a44d24",
+  "Partial pooling" = "#08776a"
+)
+
 plot_combination_performance <- function(data, selected_sd) {
 
   # Find the closest available SD
@@ -411,14 +417,8 @@ plot_combination_performance <- function(data, selected_sd) {
   plot_data <- data %>%
     filter(sd == closest_sd) %>%
     mutate(
-      model = factor(
-        model,
-        levels = c(
-          "Partial pooling",
-          "No pooling",
-          "Complete pooling"
-        )
-      )
+      # Horizontal dodging places the first factor level at the bottom.
+      model = factor(model, levels = rev(names(pooling_colors)))
     )
 
   # Order cancer types by reference prevalence
@@ -467,18 +467,7 @@ plot_combination_performance <- function(data, selected_sd) {
       shape = 18,
       size = 3.2
     ) +
-    scale_color_manual(
-      values = c(
-        "Complete pooling" = "#D55E00",
-        "No pooling" = "#009E73",
-        "Partial pooling" = "#0072B2"
-      ),
-      breaks = c(
-        "Complete pooling",
-        "No pooling",
-        "Partial pooling"
-      )
-    ) +
+    scale_color_manual(values = pooling_colors, breaks = names(pooling_colors)) +
     scale_x_continuous(
       limits = c(0, 1),
       breaks = seq(0, 1, by = 0.2),
@@ -564,18 +553,7 @@ plot_overall_performance <- function(data, selected_sd) {
       color = "black",
       linewidth = 0.8
     ) +
-    scale_color_manual(
-      values = c(
-        "Complete pooling" = "#D55E00",
-        "No pooling" = "#009E73",
-        "Partial pooling" = "#0072B2"
-      ),
-      breaks = c(
-        "Complete pooling",
-        "No pooling",
-        "Partial pooling"
-      )
-    ) +
+    scale_color_manual(values = pooling_colors, breaks = names(pooling_colors)) +
     scale_y_log10() +
     labs(
       title = "Model Performance across Heterogeneity",
@@ -596,11 +574,43 @@ plot_overall_performance <- function(data, selected_sd) {
 }
 ```
 
-### 4.3 Illustrative Examples
+### 4.3 Model Performance by Heterogeneity Level
+
+Based on the approximate intersections of the curves, we divided the observed SD range into three intervals. Within each interval, we counted how often each model achieved the lowest MSE among the three models.
+
+```{r}
+model_wins <- simulation_results %>%
+  group_by(cancer_1, cancer_2, cancer_3, sd, model) %>%
+  summarise(
+    mean_MSE = mean(squared_error),
+    .groups = "drop"
+  ) %>%
+  group_by(cancer_1, cancer_2, cancer_3, sd) %>%
+  slice_min(mean_MSE, with_ties = TRUE) %>%
+  ungroup() %>%
+  mutate(
+  SD_range = case_when(
+    sd < 0.05 ~ "SD < 0.05",
+    sd <= 0.14 ~ "0.05 <= SD <= 0.14",
+    TRUE ~ "SD > 0.14"
+    )
+  )
+
+win_summary <- model_wins %>%
+  count(SD_range, model, name = "wins") %>%
+  group_by(SD_range) %>%
+  mutate(total = sum(wins))
+
+win_summary
+```
+
+
+### 4.4 Illustrative Examples
 
 #### Low Heterogeneity (SD ≈ 0.02)
 
 When mutation prevalences are similar across cancer types, complete pooling can reduce estimation variability without introducing substantial bias.
+
 ```{r}
 selected_sd <- 0.02
 
@@ -651,16 +661,17 @@ plot_overall_performance(
 )
 ```
 
-### 4.4 Export Visualization Functions
+### 4.5 Export Visualization Functions
 
 ```{r}
 writeLines(
-  "library(tidyverse)",
+  c("library(dplyr)", "library(ggplot2)"),
   con = "R/simulation_plots.R"
 )
 
 dump(
   c(
+    "pooling_colors",
     "plot_combination_performance",
     "plot_overall_performance"
   ),

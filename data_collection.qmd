@@ -1,0 +1,353 @@
+---
+title: "Data collection"
+format: html
+editor: visual
+---
+
+```{r}
+library(cbioportalR)
+library(dplyr)
+library(plotly)
+```
+
+
+## 1. Data Collection
+
+We retrieved data from the MSK-IMPACT Clinical Sequencing Cohort (MSK, Nature Medicine, 2017) through the public cBioPortal API using the `cbioportalR` package.
+
+We collected sample IDs, patient IDs, cancer types, and TP53 mutation records. Since our project focuses on mutation prevalence rather than specific mutation types, TP53 mutation status was encoded as a binary variable.
+
+```{r}
+# Connect to the public cBioPortal database
+set_cbioportal_db("public")
+study_id <- "msk_impact_2017"
+samples <- available_samples(study_id = study_id)
+
+
+# Retrieve TP53 mutation records
+mutations <- get_mutations_by_sample(
+  sample_id = samples$sampleId,
+  study_id = study_id,
+  genes = "TP53"
+)
+
+# Retrieve cancer type information
+clinical_data <- get_clinical_by_study(
+  study_id = study_id,
+  clinical_attribute = "CANCER_TYPE"
+)
+
+
+# Collapse all TP53 mutation types into a binary indicator:
+# 1 if a sample has at least one TP53 mutation, and 0 otherwise.
+raw_data <- clinical_data %>%
+  mutate(TP53_mutated = as.integer(
+    sampleId %in% mutations$sampleId
+  ))
+
+retrieved_at <- format(Sys.time(), tz = "UTC", usetz = TRUE)
+
+study_id
+retrieved_at
+packageVersion("cbioportalR")
+```
+
+We compared the number of samples with at least one reported TP53 mutation with the total number of mutation records, as a single sample may contain multiple TP53 mutations.
+
+```{r}
+sum(raw_data$TP53_mutated)
+nrow(mutations)
+```
+
+**Limitations:**
+
+There are two limitations. First, during data integration, samples that did not appear in the TP53 mutation records were assumed to have no reported TP53 mutation and were therefore encoded as 0. However, the absence of a mutation record may also reflect missing or incomplete mutation information. Second, because the data come from a clinical sequencing cohort, the observed mutation prevalence may not be representative of the broader population of patients with each cancer type.
+
+
+## 2. Data Cleaning
+
+### 2.1 Overview of Cancer Types
+
+We examined the distribution of sample counts across cancer types.
+
+```{r}
+cancer_counts <- sort(table(raw_data$value), decreasing = TRUE)
+
+cancer_counts
+n_distinct(raw_data$value)
+```
+
+### 2.2 Patients with Multiple Samples
+
+Some patients contributed more than one sample to the dataset. Since our analysis focuses on patient-level mutation prevalence, treating these samples as independent observations could give greater weight to patients with multiple samples. Therefore, we examined the number of sample records associated with each patient.
+
+```{r}
+patient_counts <- raw_data %>%
+  count(patientId, sort = TRUE)
+
+table(patient_counts$n)
+```
+
+### 2.3 Patients with Multiple Cancer Types
+
+We examined whether each patient was associated with more than one cancer type within the entire dataset. Patients associated with multiple cancer types were lately excluded to ensure that each patient belonged to only one cancer group in our analysis.
+
+```{r}
+patient_types_counts <- raw_data %>%
+  group_by(patientId) %>%
+  summarise(n_cancer_types = n_distinct(value))
+
+table(patient_types_counts$n_cancer_types)
+```
+
+### 2.4 Consistency of Mutation Status
+
+For patients with multiple samples but only one cancer type, we examined whether TP53 mutation status was consistent across their samples.
+
+```{r}
+patient_mutation_counts <- raw_data %>%
+  group_by(patientId) %>%
+  summarise(
+    n_samples = n_distinct(sampleId),
+    n_cancer_types = n_distinct(value),
+    n_mutation_status = n_distinct(TP53_mutated)
+  ) %>%
+  filter(n_samples > 1, n_cancer_types == 1)
+
+head(patient_mutation_counts)
+table(patient_mutation_counts$n_mutation_status)
+```
+
+Some patients had both mutation-positive and mutation-negative samples. Therefore, a patient-level classification rule was needed to assign a single mutation status to each patient.
+
+### 2.5 Construction of the Patient-Level Dataset
+
+Patients associated with multiple cancer types were excluded. For patients with multiple samples belonging to the same cancer type, TP53 mutation status was defined as 1 if at least one sample had a reported TP53 mutation, and 0 otherwise.
+
+The resulting dataset contains one observation per patient, including **patient ID**, **cancer type**, and **TP53 mutation status**.
+
+```{r}
+excluded_patients <- patient_types_counts %>%
+  filter(n_cancer_types > 1) %>%
+  pull(patientId)
+
+# Exclude these patients and aggregate to the patient level
+cleaned_data <- raw_data %>%
+  filter(!patientId %in% excluded_patients) %>%
+  group_by(patientId, value) %>%
+  summarise(
+    TP53_mutated = max(TP53_mutated),
+    .groups = "drop"
+  ) %>%
+  rename(cancer_type = value)
+
+cleaned_data
+```
+
+We checked the resulting patient-level dataset for duplicate patient IDs, missing values, and the distribution of TP53 mutation status to verify that the data cleaning process produced the intended dataset.
+
+```{r}
+nrow(cleaned_data)
+
+anyDuplicated(cleaned_data$patientId)
+
+colSums(is.na(cleaned_data))
+
+table(cleaned_data$TP53_mutated)
+```
+
+For each cancer type, we calculated the total number of patients (`n`), the number of patients with a reported TP53 mutation (`y`), and the observed mutation prevalence (`prevalence`). These quantities serve as inputs for the subsequent Bayesian models and subsampling experiments.
+
+```{r}
+cancer_summary <- cleaned_data %>%
+  group_by(cancer_type) %>%
+  summarise(
+    n = n(),
+    y = sum(TP53_mutated),
+    prevalence = y / n,
+    .groups = "drop"
+  ) %>%
+  arrange(desc(n))
+
+cancer_summary
+```
+
+### 2.6 Data Export
+
+Both the patient-level dataset and the cancer-level summary were exported as CSV files for subsequent analyses. This allows other project components to reuse the cleaned data without repeatedly retrieving data from cBioPortal.
+
+```{r}
+write.csv(
+  cleaned_data,
+  file = "data/cleaned_data_all.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  cancer_summary,
+  file = "data/cancer_summary_all.csv",
+  row.names = FALSE
+)
+```
+
+## 3. Exploratory Data Analysis
+
+To examine the imbalance in sample sizes, we classified cancer types into five groups based on their patient counts.
+
+```{r}
+cancer_summary %>%
+  mutate(
+    size_group = case_when(
+      n < 10 ~ "<10",
+      n < 50 ~ "10-49",
+      n < 100 ~ "50-99",
+      n < 500 ~ "100-499",
+      TRUE ~ "500+"
+    ),
+    
+    size_group = factor(
+      size_group,
+      levels = c(
+        "<10", "10-49", "50-99",
+        "100-499", "500+"
+      )
+    )
+  ) %>%
+  count(size_group, name = "n_cancer_types")
+```
+
+### 3.1 Interactive Mutation Prevalence Plot
+
+The interactive plot displays observed TP53 mutation prevalence across cancer types, ordered by decreasing patient count. This ordering helps users interpret extreme prevalence estimates in the context of cohort size. Marker area is proportional to the number of patients, except for small cohorts where a minimum marker size is applied to maintain visibility.
+
+Users can hover over each point to view the cancer type, total number of patients, number of patients with TP53 mutations, and observed mutation prevalence.
+
+```{r}
+plot_mutation_prevalence <- function(cancer_summary,
+                                     selected_types = NULL,
+                                     show_title = TRUE,
+                                     height = 1800,
+                                     max_size = 24,
+                                     min_size = 5) {
+  d <- cancer_summary[order(-cancer_summary$n, cancer_summary$cancer_type), ]
+
+  
+  d$point_size <- pmax(min_size, max_size * sqrt(d$n / max(d$n)))
+  d$point_color <- if (is.null(selected_types) || length(selected_types) == 0) {
+    rep("#D1D5DB", nrow(d))
+  } else {
+    ifelse(d$cancer_type %in% selected_types, "#008C7D", "#D1D5DB")
+  }
+
+  
+  p <- plotly::plot_ly(
+    data = d,
+    x = ~prevalence,
+    y = ~cancer_type,
+    type = "scatter",
+    mode = "markers",
+    marker = list(
+      size = d$point_size,
+      sizemode = "diameter",
+      sizeref = 1,
+      color = d$point_color,
+      opacity = 0.85,
+      line = list(color = "#526E72", width = 0.5)
+    ),
+    text = ~paste0(
+      "<b>", cancer_type, "</b>",
+      "<br>Number of patients: ", n,
+      "<br>Mutated patients: ", y,
+      "<br>Mutation prevalence: ", sprintf("%.1f%%", 100 * prevalence)
+    ),
+    hoverinfo = "text",
+    height = height
+  )
+
+  p <- plotly::layout(
+    p,
+    title = list(
+      text = if (show_title) "<b>TP53 Mutation Prevalence across Cancer Types</b>" else "",
+      x = 0.02,
+      xanchor = "left",
+      font = list(size = 20)
+    ),
+    xaxis = list(
+      title = list(text = ""),
+      side = "top",
+      tickformat = ".0%",
+      range = c(-0.03, 1.03),
+      tickvals = seq(0, 1, by = 0.2),
+      tickfont = list(size = 12, color = "#374151"),
+      gridcolor = "#E5E7EB",
+      zeroline = FALSE,
+      fixedrange = TRUE
+    ),
+    yaxis = list(
+      title = list(text = ""),
+      type = "category",
+      categoryorder = "array",
+      categoryarray = rev(as.character(d$cancer_type)),
+      range = c(-0.5, nrow(d) - 0.5),
+      tickfont = list(size = 12, color = "#374151"),
+      ticks = "outside",
+      ticklen = 12,
+      tickcolor = "rgba(0,0,0,0)",
+      showgrid = TRUE,
+      gridcolor = "#F0F2F4",
+      showline = FALSE,
+      automargin = TRUE,
+      fixedrange = TRUE
+    ),
+    margin = list(l = 260, r = 40, t = if (show_title) 90 else 45, b = 30),
+    plot_bgcolor = "white",
+    paper_bgcolor = "white",
+    hovermode = "closest",
+    hoverlabel = list(
+      bgcolor = "white",
+      bordercolor = "#2A9D8F",
+      font = list(size = 13, color = "#222222")
+    ),
+    showlegend = FALSE
+  )
+
+  plotly::config(p, displayModeBar = FALSE)
+}
+```
+
+#### Overall Mutation Prevalence
+
+The first plot provides an overview of mutation prevalence and sample size across all cancer types in the cleaned dataset.
+
+```{r}
+plot_mutation_prevalence(cancer_summary)
+```
+
+#### Highlighting Selected Cancer Types
+
+The three cancer types selected for the real-data Bayesian analysis are highlighted in teal, while the remaining cancer types are shown in gray. This makes it easier to compare the selected cancer types with the rest of the cohort.
+
+```{r}
+selected_types <- c(
+  "Colorectal Cancer",
+  "Esophagogastric Cancer",
+  "Small Bowel Cancer"
+)
+
+plot_mutation_prevalence(
+  cancer_summary,
+  selected_types = selected_types
+)
+```
+
+### 3.2 Export the Plotting Function
+
+```{r}
+dump(
+  "plot_mutation_prevalence",
+  file = "R/prevalence_plot.R"
+)
+```
+
+
+

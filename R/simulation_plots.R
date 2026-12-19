@@ -1,4 +1,8 @@
-library(tidyverse)
+library(dplyr)
+library(ggplot2)
+pooling_colors <-
+c(`No pooling` = "#385c91", `Complete pooling` = "#a44d24", `Partial pooling` = "#08776a"
+)
 plot_combination_performance <-
 function(data, selected_sd) {
 
@@ -12,14 +16,8 @@ function(data, selected_sd) {
   plot_data <- data %>%
     filter(sd == closest_sd) %>%
     mutate(
-      model = factor(
-        model,
-        levels = c(
-          "Partial pooling",
-          "No pooling",
-          "Complete pooling"
-        )
-      )
+      # Horizontal dodging places the first factor level at the bottom.
+      model = factor(model, levels = rev(names(pooling_colors)))
     )
 
   # Order cancer types by reference prevalence
@@ -68,18 +66,7 @@ function(data, selected_sd) {
       shape = 18,
       size = 3.2
     ) +
-    scale_color_manual(
-      values = c(
-        "Complete pooling" = "#D55E00",
-        "No pooling" = "#009E73",
-        "Partial pooling" = "#0072B2"
-      ),
-      breaks = c(
-        "Complete pooling",
-        "No pooling",
-        "Partial pooling"
-      )
-    ) +
+    scale_color_manual(values = pooling_colors, breaks = names(pooling_colors)) +
     scale_x_continuous(
       limits = c(0, 1),
       breaks = seq(0, 1, by = 0.2),
@@ -153,18 +140,7 @@ function(data, selected_sd) {
       color = "black",
       linewidth = 0.8
     ) +
-    scale_color_manual(
-      values = c(
-        "Complete pooling" = "#D55E00",
-        "No pooling" = "#009E73",
-        "Partial pooling" = "#0072B2"
-      ),
-      breaks = c(
-        "Complete pooling",
-        "No pooling",
-        "Partial pooling"
-      )
-    ) +
+    scale_color_manual(values = pooling_colors, breaks = names(pooling_colors)) +
     scale_y_log10() +
     labs(
       title = "Model Performance across Heterogeneity",
