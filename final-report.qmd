@@ -83,9 +83,11 @@ Johns Hopkins Bloomberg School of Public Health
 
 \subtopic{Why we asked this question}
 
-Among 34 patients with small bowel cancer in our dataset, 18 had a reported TP53 mutation. If just one more patient had a reported mutation, the observed proportion would increase by almost three percentage points. We also had data on more than 1,200 patients with colorectal or esophagogastric cancer. How much should their mutation records influence our estimate for small bowel cancer?
+Cancer types are frequently associated with certain mutations. A commonly mutated gene is TP53, which plays a role in tumor suppression. TP53 encodes the protein p53, a transcription factor that acts in response to cellular stress and replication errors. However, the prevalence of TP53 mutations may vary substantially across cancer types. For quantitative comparison, we aimed to estimate TP53 mutation prevalence for each cancer type using sample data. Because certain cancer types have smaller sample sizes, resulting in more variable estimates, we wanted to investigate whether hierarchical models could improve estimation accuracy by borrowing information across cancer types and how this improvement depends on the degree of heterogeneity among them.
 
-We designed the dashboard for biostatistics students who have seen hierarchical models in class but may have trouble anticipating how much an estimate will change with pooling. We drew on the discussion of multilevel models in Gelman and Hill (2006). We wanted students to be able to change an assumption, see which estimates moved, and then check whether sharing information reduced estimation error in repeated samples.
+For example, among the 34 patients with small bowel cancer in our dataset, 18 had a reported TP53 mutation. If one additional patient among the same 34 patients had a reported mutation, the observed proportion would increase by almost three percentage points ($52.9\% \rightarrow 55.9\%$). We also had data on more than 1,200 patients with colorectal or esophagogastric cancer. How much should their mutation records influence our estimate for small bowel cancer? How would this change as the differences in mutation prevalence across cancer types increase?
+
+We designed the dashboard for biostatistics students who may have seen hierarchical models in class but may have trouble anticipating how much an estimate will change with pooling. In addition to comparing estimates under no pooling, complete pooling, and partial pooling, we wanted to provide intuitive visualizations of how pooling hyperparameters affect posterior estimates and how heterogeneity influences model performance. We drew on the discussion of multilevel models in Gelman and Hill (2006). We wanted students to be able to change a model assumption, observe how the estimates change, and evaluate whether borrowing information reduces estimation error across repeated samples.
 
 \subtopic{Data collection and the unit of analysis}
 
@@ -155,7 +157,7 @@ The three cancer types in Figure 1 differed in both sample size and observed pre
 
 \subtopic{Selecting and resampling cancer trios}
 
-Twenty-four cancer types had at least 100 patients each. We formed all $\binom{24}{3}=2{,}024$ possible trios and calculated the sample standard deviation (SD) of the three full-cohort proportions in each trio. We spaced 100 target SDs evenly over the observed range and selected the trio closest to each target. This gave us 100 distinct trios covering a range of differences in prevalence.
+We restricted the subsampling experiment to cancer types with at least 100 patients to ensure sufficient cohort sizes for repeated subsampling and more stable reference prevalence estimates. Twenty-four cancer types met this criterion. We formed all $\binom{24}{3}=2{,}024$ possible trios and calculated the sample standard deviation (SD) of the three full-cohort proportions in each trio. We spaced 100 target SDs evenly over the observed range and selected the trio closest to each target. This gave us 100 distinct trios covering a range of differences in prevalence.
 
 For each trio, we drew 30 patients per cancer type without replacement in each of 100 rounds. We used the hypergeometric distribution to draw mutation counts directly from the cohort totals. All three models used the same counts in each round. For each model and trio, we averaged the squared differences between the posterior means and the corresponding full-cohort proportions over three cancer types and 100 rounds. A lower mean squared error (MSE) indicates closer agreement with those proportions.
 
@@ -236,7 +238,7 @@ In `simulation_analysis.qmd`, we used `map_dfr()` to apply the same calculation 
 
 \subtopic{Running the experiment in parallel}
 
-Repeatedly fitting the hierarchical model was the slowest part of the analysis. Each trio could be processed independently, so we parallelized over trios and kept the 100 rounds for each trio together. We used `future_lapply()` with five workers and the same random seed (140777) for both execution plans.
+A major technical challenge was computational cost: repeatedly fitting the hierarchical model was the slowest part of the analysis. Each trio could be processed independently, so we parallelized over trios and kept the 100 rounds for each trio together. We used `future_lapply()` with five workers and the same random seed (140777) for both execution plans.
 
 The recorded elapsed time fell from **439.53 seconds to 78.02 seconds**, a 5.63-fold speedup on the machine used for the experiment. We saved both runs so we could compare the estimates and check whether the speedup came at the expense of reproducibility.
 
@@ -248,7 +250,7 @@ The recorded elapsed time fell from **439.53 seconds to 78.02 seconds**, a 5.63-
 
 **Simulation results.** We compared the saved sequential and parallel result tables directly. All 90,000 rows matched (100 trios, 100 rounds, three cancer types and three models). We recalculated the squared errors from the saved estimates and cohort proportions before producing Figure 2 and Table 2.
 
-**Browser behavior.** We checked the sliders in the deployed app. At $\mu=0.69$ and $\kappa=79$, changing the selection from small bowel to colorectal cancer reduced the displayed weight from 69.9% to 7.5%, as predicted by the formula on the previous page. We used Shinylive to serve the app through GitHub Pages. It loads the saved fits and simulation results, so a student can explore the results without rerunning the simulation.
+**Browser behavior.** We checked the sliders in the deployed app. At $\mu=0.69$ and $\kappa=79$, changing the selection from small bowel to colorectal cancer reduced the displayed weight from 69.9% to 7.5%, as predicted by the formula on the previous page. We used Shinylive to serve the app through GitHub Pages. The data collection, reusable model functions and parallel simulations produce saved results that the dashboard loads, allowing students to explore the results without rerunning the analysis.
 
 \newpage
 
@@ -258,7 +260,7 @@ The small bowel estimate changed the most under partial pooling. Did it also imp
 
 \subtopic{Limitations and next steps}
 
-Our reference rates came from patients who underwent clinical sequencing at MSK. They may differ from rates in a broader population. We classified a patient as positive if any sample had a reported mutation, so patients with more samples had more opportunities for detection. We did not adjust for differences in testing or patient characteristics.
+Our reference rates came from patients who underwent clinical sequencing at MSK. They may differ from rates in a broader population. We classified a patient as positive if any sample had a reported mutation, so patients with more samples had more opportunities for detection. Patients without a reported TP53 mutation were classified as mutation-negative. However, the absence of a mutation record may also reflect missing or incomplete mutation information, rather than the true absence of a mutation. We did not adjust for differences in testing or patient characteristics.
 
 The subsamples came from the same cohorts used to calculate the reference rates. Our MSE therefore measures how well a smaller sample recovers the observed full-cohort rate. We cannot tell whether an estimate is closer to the true population rate. Also, the small bowel group had only 34 patients and did not meet the 100-patient requirement for the experiment. The simulation cannot tell us directly whether the shift from 52.8% to 58.0% improved that particular estimate.
 
@@ -266,7 +268,7 @@ We selected trios to cover the SD range, and many trios shared cancer types. An 
 
 \subtopic{What we learned from building the dashboard}
 
-We found it useful to separate the fitted estimates from the slider example. Otherwise, students could reasonably wonder why the estimate changed when the patient counts stayed the same. We checked that the controls worked, but we did not formally evaluate student learning. A next step would be to ask students to predict which estimate will move most before they change a slider, then explain what they observed.
+We learned how functional programming supports code reuse and testing, and how parallel programming reduces runtime while preserving reproducibility. We also found it useful to separate the fitted estimates from the slider example. Otherwise, students could reasonably wonder why the estimate changed when the patient counts stayed the same. We checked that the controls worked, but we did not formally evaluate student learning. A next step would be to ask students to predict which estimate will move most before they change a slider, then explain what they observed.
 
 \subtopic{Team contributions}
 
@@ -282,7 +284,7 @@ From the [repository](https://github.com/FuxinChai/Project-140.777-Statistical-P
 
 We tested the report in a fresh copy of [the project at commit 411a66f](https://github.com/FuxinChai/Project-140.777-Statistical-Programming-Paradigms-and-Workflows/tree/411a66f211b379f3c594bc82996401c555591bab) using R 4.6.1 and Quarto 1.9.38. The saved data are sufficient to render the report without querying cBioPortal.
 
-To repeat the API queries, run `quarto render data_collection.qmd` with `cbioportalR`, `dplyr` and `plotly` installed. To regenerate the simulation runs, enable the computation chunks in Sections 3.3 and 3.4 of `simulation_analysis.qmd` and run `quarto render simulation_analysis.qmd`. This step also requires `tidyverse`, `future` and `future.apply`. The default settings load the saved runs.
+To repeat the API queries, run `quarto render data_collection.qmd` with `cbioportalR`, `dplyr` and `plotly` installed. To regenerate the real-data posterior summaries and posterior draws, run `quarto serve bayesian_model.qmd` before rebuilding the dashboard. To regenerate the simulation runs, enable the computation chunks in Sections 3.3 and 3.4 of `simulation_analysis.qmd` and run `quarto render simulation_analysis.qmd`. This step also requires `tidyverse`, `future` and `future.apply`. The default settings load the saved runs.
 
 \subtopic{References}
 
